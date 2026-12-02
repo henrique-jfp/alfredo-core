@@ -1,7 +1,16 @@
-import React, { useState, useEffect } from 'react';
-import { Music2, HelpCircle, X, ExternalLink, CheckCircle, Sparkles, Shield, Radio, Calendar, Link as LinkIcon, Loader2, AlertCircle } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  Music2,
+  HelpCircle,
+  ExternalLink,
+  Calendar,
+  AlertCircle,
+  RefreshCw,
+  Home,
+  MessageSquare,
+} from 'lucide-react';
 import { api } from '../../lib/api';
-import { SectionHeading, StatusPulse, SkeletonBlock, EmptyState } from '../ui/DashboardPrimitives';
+import { StatusPulse, SkeletonBlock, EmptyState } from '../ui/DashboardPrimitives';
 import { Modal } from '../ui/Modal';
 import { useToast } from '../Toast';
 import { TVIntegrationCard } from '../TVIntegrationCard';
@@ -10,8 +19,11 @@ import type { IntegrationsData } from '../../types';
 export function IntegrationsTab() {
   const { toast } = useToast();
   const [data, setData] = useState<IntegrationsData | null>(null);
+  const [waStatus, setWaStatus] = useState<{ status: string; instance: string; owner_jid?: string } | null>(null);
+  const [haCount, setHaCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
   const [saving, setSaving] = useState(false);
@@ -19,32 +31,42 @@ export function IntegrationsTab() {
   const [showHelp, setShowHelp] = useState(false);
   const [syncing, setSyncing] = useState(false);
 
-  useEffect(() => {
-    api.getIntegrations()
-      .then(d => {
-        setData(d);
-        setClientId(d.spotify.is_configured ? '••••••••' : '');
-        setClientSecret(d.spotify.is_configured ? '••••••••' : '');
-      })
-      .catch(() => setLoadError(true))
-      .finally(() => setLoading(false));
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    setLoadError(false);
+    try {
+      const [intData, waRes, haRes] = await Promise.all([
+        api.getIntegrations(),
+        fetch('/api/whatsapp/instance/status').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        fetch('/api/dashboard/ambientes').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      ]);
+      setData(intData);
+      setClientId(intData?.spotify?.is_configured ? '••••••••' : '');
+      setClientSecret(intData?.spotify?.is_configured ? '••••••••' : '');
+      if (waRes) setWaStatus(waRes);
+      if (Array.isArray(haRes)) setHaCount(haRes.length);
+    } catch {
+      setLoadError(true);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const handleSave = async () => {
-    if (clientId === '••••••••' || clientSecret === '••••••••') {
-      setSaveMsg('Preencha os campos com as credenciais do Spotify.');
-      return;
-    }
-    if (!clientId || !clientSecret) {
+  useEffect(() => {
+    loadAll();
+  }, [loadAll]);
+
+  const handleSaveSpotify = async () => {
+    if (clientId === '••••••••' || clientSecret === '••••••••' || !clientId || !clientSecret) {
       setSaveMsg('Preencha o Client ID e o Client Secret.');
       return;
     }
     setSaving(true);
     setSaveMsg('');
     try {
-      const d = await api.saveSpotifyCredentials(clientId, clientSecret);
-      setSaveMsg('Credenciais salvas com sucesso!');
-      setData(prev => prev ? { ...prev, spotify: { ...prev.spotify, is_configured: true } } : prev);
+      await api.saveSpotifyCredentials(clientId, clientSecret);
+      setSaveMsg('✓ Credenciais salvas com sucesso!');
+      setData((prev) => (prev ? { ...prev, spotify: { ...prev.spotify, is_configured: true } } : prev));
     } catch (e) {
       setSaveMsg('Erro ao salvar: ' + (e instanceof Error ? e.message : 'desconhecido'));
     } finally {
@@ -56,28 +78,29 @@ export function IntegrationsTab() {
     try {
       const result = await api.testSpotify();
       if (result.status === 'success') {
-        toast('success', 'Teste bem-sucedido!', 'O Spotify respondeu corretamente.');
+        toast('success', 'Spotify OK!', 'Conexão testada com sucesso.');
       } else {
-        toast('error', 'Erro no teste', result.error || 'O Spotify retornou um erro.');
+        toast('error', 'Erro no Spotify', result.error || 'Token pode estar expirado.');
       }
-    } catch (e) {
-      toast('error', 'Erro de rede', 'Não foi possível conectar ao Spotify.');
+    } catch {
+      toast('error', 'Erro de rede', 'Não foi possível testar o Spotify.');
     }
   };
 
   if (loadError) {
     return (
-      <div className="flex h-full items-center justify-center">
+      <div className="pb-28 md:pb-10">
         <EmptyState
           icon={AlertCircle}
           tone="danger"
           title="Erro ao carregar integrações"
-          description="Não foi possível buscar os dados de integrações. Verifique se o servidor está acessível."
+          description="Não foi possível buscar os dados de integrações no servidor."
           action={
             <button
-              onClick={() => { setLoadError(false); setLoading(true); }}
-              className="alfredo-pill border-white/10 bg-white/[0.03] text-[color:var(--text-secondary)] hover:bg-white/[0.06]"
+              onClick={loadAll}
+              className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.05] px-4 py-2 text-xs font-medium text-white hover:bg-white/10 transition"
             >
+              <RefreshCw className="h-3.5 w-3.5" />
               Tentar novamente
             </button>
           }
@@ -88,333 +111,219 @@ export function IntegrationsTab() {
 
   if (loading) {
     return (
-      <div className="grid h-full gap-5 pb-10 pr-2 overflow-y-auto xl:grid-cols-[1.1fr_0.9fr]">
-        <div className="flex min-w-0 flex-col gap-5">
-          <div className="alfredo-card p-6">
-            <div className="flex items-center gap-4">
-              <SkeletonBlock className="h-[52px] w-[52px] rounded-2xl" />
-              <div className="flex-1 space-y-2">
-                <SkeletonBlock className="h-4 w-32 rounded-full" />
-                <SkeletonBlock className="h-3 w-24 rounded-full" />
-              </div>
-              <SkeletonBlock className="h-6 w-28 rounded-full" />
-            </div>
-            <div className="mt-5 space-y-3">
-              <SkeletonBlock className="h-3 w-full rounded-full" />
-              <SkeletonBlock className="h-3 w-5/6 rounded-full" />
-            </div>
-            <div className="mt-5 space-y-4">
-              <SkeletonBlock className="h-12 rounded-xl" />
-              <SkeletonBlock className="h-12 rounded-xl" />
-              <div className="flex gap-2">
-                <SkeletonBlock className="h-11 flex-1 rounded-full" />
-                <SkeletonBlock className="h-11 flex-1 rounded-full" />
-              </div>
-            </div>
-          </div>
-        </div>
-        <div className="alfredo-card p-6">
-          <div className="space-y-3">
-            <SkeletonBlock className="h-4 w-36 rounded-full" />
-            <SkeletonBlock className="h-3 w-48 rounded-full" />
-          </div>
-          <div className="mt-5 grid gap-4 md:grid-cols-2">
-            <SkeletonBlock className="h-36 rounded-2xl" />
-            <SkeletonBlock className="h-36 rounded-2xl" />
-            <SkeletonBlock className="h-36 rounded-2xl" />
-            <SkeletonBlock className="h-36 rounded-2xl" />
-          </div>
-        </div>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-5 pb-28 md:pb-10">
+        <SkeletonBlock className="h-64 rounded-2xl" />
+        <SkeletonBlock className="h-64 rounded-2xl" />
+        <SkeletonBlock className="h-48 rounded-2xl" />
+        <SkeletonBlock className="h-48 rounded-2xl" />
       </div>
     );
   }
 
   const sp = data?.spotify;
   const gc = data?.google_calendar;
-  const localIp = data?.local_ip || 'localhost:10001';
+  const localIp = data?.local_ip || '192.168.0.56';
 
   return (
     <>
-      <div className="grid h-full gap-5 pb-10 pr-2 overflow-y-auto xl:grid-cols-[1.1fr_0.9fr]">
-        <div className="flex min-w-0 flex-col gap-5">
-          <div className="alfredo-card p-6">
-            <div className="flex items-center gap-4">
-              <div className="flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#1DB954] to-[#169c46] text-white shadow-[0_0_20px_rgba(29,185,84,0.22)]">
-                <Music2 className="w-7 h-7" />
+      <div className="space-y-4 md:space-y-5 pb-28 md:pb-10">
+        {/* Top Live Status Strip: Home Assistant + WhatsApp Evolution */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="alfredo-card p-4 md:p-5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-sky-400/25 bg-sky-500/15 text-sky-300">
+                <Home className="h-5 w-5" />
               </div>
-              <div className="flex-1">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-[18px] font-semibold text-[color:var(--text-primary)]">Spotify</h2>
-                  <button
-                    onClick={() => setShowHelp(true)}
-                    className="text-[color:var(--text-tertiary)] transition-colors hover:text-[color:var(--text-primary)]"
-                    title="Ajuda: como configurar"
-                    aria-label="Ajuda para configurar Spotify"
-                  >
-                    <HelpCircle className="w-4 h-4" />
-                  </button>
+              <div className="min-w-0">
+                <h3 className="text-[15px] font-semibold text-[color:var(--text-primary)]">Home Assistant</h3>
+                <p className="text-xs text-[color:var(--text-tertiary)] truncate">
+                  {haCount !== null ? `${haCount} ambientes integrados · ${localIp}` : localIp}
+                </p>
+              </div>
+            </div>
+            <StatusPulse label={haCount !== null ? 'Conectado' : 'Verificar'} tone={haCount !== null ? 'success' : 'warning'} />
+          </div>
+
+          <div className="alfredo-card p-4 md:p-5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-emerald-400/25 bg-emerald-500/15 text-emerald-300">
+                <MessageSquare className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-[15px] font-semibold text-[color:var(--text-primary)]">
+                  WhatsApp ({waStatus?.instance || 'alfredo_core'})
+                </h3>
+                <p className="text-xs text-[color:var(--text-tertiary)] truncate">
+                  {waStatus?.owner_jid ? `+${waStatus.owner_jid.split('@')[0]}` : 'Gerencie na aba Moradores'}
+                </p>
+              </div>
+            </div>
+            <StatusPulse
+              label={waStatus?.status === 'open' ? 'Conectado' : waStatus?.status || 'Offline'}
+              tone={waStatus?.status === 'open' ? 'success' : 'warning'}
+            />
+          </div>
+        </div>
+
+        {/* Main 2-column grid */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-5 items-start">
+          {/* Spotify */}
+          <div className="alfredo-card p-4 md:p-5 space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#1DB954] to-[#169c46] text-white">
+                  <Music2 className="h-5 w-5" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <h2 className="text-[16px] font-semibold text-[color:var(--text-primary)]">Spotify</h2>
+                    <button
+                      onClick={() => setShowHelp(true)}
+                      className="text-[color:var(--text-tertiary)] hover:text-brass-300 transition"
+                      title="Como configurar"
+                    >
+                      <HelpCircle className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <p className="text-xs text-[color:var(--text-tertiary)]">Músicas e playlists por voz</p>
                 </div>
               </div>
               {sp?.is_connected ? (
                 <StatusPulse label="Conectado" tone="success" />
               ) : (
-                <span className="alfredo-pill border-rose-500/20 bg-rose-500/10 text-rose-400">
-                  {sp?.is_configured ? 'Não conectado' : 'Não configurado'}
-                </span>
+                <StatusPulse label={sp?.is_configured ? 'Reconectar' : 'Inativo'} tone="danger" />
               )}
             </div>
 
-            <p className="mt-4 text-[13px] leading-relaxed text-[color:var(--text-secondary)]">
-              Controle músicas, playlists e alto-falantes pela voz em toda a casa de forma nativa.
-            </p>
-
-            <div className="mt-5 flex flex-col gap-3">
+            <div className="space-y-2.5">
               <div>
-                <label className="alfredo-section-label">Client ID</label>
+                <label className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[color:var(--text-tertiary)]">
+                  Client ID
+                </label>
                 <input
                   type="text"
                   value={clientId}
-                  onChange={e => setClientId(e.target.value)}
-                  placeholder="seu-client-id-do-spotify"
-                  className="alfredo-input mt-1"
+                  onChange={(e) => setClientId(e.target.value)}
+                  placeholder="Client ID do Spotify"
+                  className="alfredo-input mt-1 !py-2.5 !text-[13.5px]"
                 />
               </div>
               <div>
-                <label className="alfredo-section-label">Client Secret</label>
+                <label className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[color:var(--text-tertiary)]">
+                  Client Secret
+                </label>
                 <input
                   type="password"
                   value={clientSecret}
-                  onChange={e => setClientSecret(e.target.value)}
-                  placeholder="seu-client-secret-do-spotify"
-                  className="alfredo-input mt-1"
+                  onChange={(e) => setClientSecret(e.target.value)}
+                  placeholder="Client Secret do Spotify"
+                  className="alfredo-input mt-1 !py-2.5 !text-[13.5px]"
                 />
               </div>
-              
+
               {saveMsg && (
-                <p className={`text-xs ${saveMsg.startsWith('✓') ? 'text-emerald-400' : 'text-rose-400'}`}>
-                  {saveMsg}
-                </p>
+                <p className={`text-xs ${saveMsg.startsWith('✓') ? 'text-emerald-400' : 'text-rose-400'}`}>{saveMsg}</p>
               )}
 
-              <div className="mt-1 flex gap-2">
+              <div className="flex flex-wrap gap-2 pt-1">
                 <button
-                  onClick={handleSave}
+                  onClick={handleSaveSpotify}
                   disabled={saving}
-                  className="alfredo-pill flex-1 justify-center border-white/10 bg-white/[0.03] text-[color:var(--text-primary)]"
+                  className="flex-1 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs font-medium text-white hover:bg-white/[0.08] transition"
                 >
-                  {saving ? 'Salvando...' : 'Salvar credenciais'}
+                  {saving ? 'Salvando...' : 'Salvar'}
                 </button>
-                {sp?.is_connected ? (
+                <button
+                  onClick={api.connectSpotify}
+                  disabled={!sp?.is_configured}
+                  className="flex-1 rounded-xl bg-brass-500 px-3 py-2 text-xs font-semibold text-zinc-950 hover:bg-brass-400 transition disabled:opacity-40"
+                >
+                  {sp?.is_connected ? 'Reconectar' : 'Conectar'}
+                </button>
+                {sp?.is_connected && (
                   <button
                     onClick={handleTestSpotify}
-                    className="alfredo-pill flex-1 justify-center border-blue-500/20 bg-blue-500/10 text-blue-400"
+                    className="rounded-xl border border-sky-500/25 bg-sky-500/10 px-3 py-2 text-xs font-medium text-sky-300 hover:bg-sky-500/20 transition"
                   >
                     Testar
-                  </button>
-                ) : (
-                  <button
-                    onClick={api.connectSpotify}
-                    disabled={!sp?.is_configured}
-                    className="alfredo-pill flex-1 justify-center border-brass-500/25 bg-brass-500 text-[color:var(--bg-base)] disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    Log in
                   </button>
                 )}
               </div>
             </div>
           </div>
 
-          <div className="alfredo-card p-6">
-            <div className="flex items-center gap-4">
-              <div className="flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#4285F4] to-[#34a853] text-white shadow-[0_0_20px_rgba(66,133,244,0.22)]">
-                <Calendar className="w-7 h-7" />
+          {/* Google Calendar + Samsung TV */}
+          <div className="space-y-4 md:space-y-5">
+            <div className="alfredo-card p-4 md:p-5 space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#4285F4] to-[#34a853] text-white">
+                    <Calendar className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-[16px] font-semibold text-[color:var(--text-primary)]">Google Calendar</h2>
+                    <p className="text-xs text-[color:var(--text-tertiary)]">Eventos, lembretes e resumo matinal</p>
+                  </div>
+                </div>
+                {gc?.is_connected ? (
+                  <StatusPulse label="Conectado" tone="success" />
+                ) : (
+                  <StatusPulse label={gc?.is_configured ? 'Reconectar' : 'Inativo'} tone="danger" />
+                )}
               </div>
-              <div className="flex-1">
-                <h2 className="text-[18px] font-semibold text-[color:var(--text-primary)]">Google Calendar</h2>
-              </div>
-              {gc?.is_connected ? (
-                <StatusPulse label="Conectado" tone="success" />
-              ) : (
-                <span className="alfredo-pill border-rose-500/20 bg-rose-500/10 text-rose-400">
-                  {gc?.is_configured ? 'Não conectado' : 'Não configurado'}
-                </span>
-              )}
-            </div>
 
-            <p className="mt-4 text-[13px] leading-relaxed text-[color:var(--text-secondary)]">
-              Sincronize sua agenda: eventos, lembretes e resumo matinal automático pela voz.
-            </p>
-
-            <div className="mt-5 flex gap-2">
-              {gc?.is_connected ? (
-                <button
-                  onClick={async () => {
-                    setSyncing(true);
-                    try {
-                      await api.syncGoogleCalendar();
-                    } catch {}
-                    setSyncing(false);
-                  }}
-                  disabled={syncing}
-                  className="alfredo-pill flex-1 justify-center border-blue-500/20 bg-blue-500/10 text-blue-400 disabled:opacity-50"
-                >
-                  {syncing ? 'Sincronizando...' : 'Sincronizar agora'}
-                </button>
-              ) : (
+              <div className="flex flex-wrap gap-2">
+                {gc?.is_connected && (
+                  <button
+                    onClick={async () => {
+                      setSyncing(true);
+                      try {
+                        await api.syncGoogleCalendar();
+                        toast('success', 'Agenda sincronizada!');
+                      } catch {
+                        toast('error', 'Falha na sincronização', 'Tente reconectar sua conta Google.');
+                      } finally {
+                        setSyncing(false);
+                      }
+                    }}
+                    disabled={syncing}
+                    className="flex-1 rounded-xl border border-sky-500/25 bg-sky-500/10 px-3 py-2 text-xs font-medium text-sky-300 hover:bg-sky-500/20 transition disabled:opacity-50"
+                  >
+                    {syncing ? 'Sincronizando...' : 'Sincronizar agora'}
+                  </button>
+                )}
                 <button
                   onClick={api.connectGoogleCalendar}
-                  className="alfredo-pill flex-1 justify-center border-brass-500/25 bg-brass-500 text-[color:var(--bg-base)]"
+                  className="flex-1 rounded-xl bg-brass-500 px-3 py-2 text-xs font-semibold text-zinc-950 hover:bg-brass-400 transition"
                 >
-                  Conectar Google Calendar
+                  {gc?.is_connected ? 'Reconectar Google' : 'Conectar Google Calendar'}
                 </button>
-              )}
-            </div>
-          </div>
-
-          <div className="alfredo-card p-6">
-            <SectionHeading
-              eyebrow="Estado"
-              title="Integração ativa"
-              subtitle={`IP local: ${localIp}`}
-              action={<StatusPulse label={sp?.is_connected || gc?.is_connected ? 'Online' : 'Aguardando'} tone={sp?.is_connected || gc?.is_connected ? 'success' : 'warning'} />}
-            />
-            <div className="mt-4 grid gap-3 md:grid-cols-2">
-              <div className="alfredo-surface p-4">
-                <div className="alfredo-section-label">Fluxo</div>
-                <div className="mt-2 text-[15px] text-[color:var(--text-primary)]">Spotify via OAuth / Google Calendar via OAuth</div>
-                <p className="mt-1 text-[13px] text-[color:var(--text-secondary)]">Conecte para tocar e controlar mídia e agenda por voz.</p>
-              </div>
-              <div className="alfredo-surface p-4">
-                <div className="alfredo-section-label">Atalhos</div>
-                <div className="mt-2 text-[15px] text-[color:var(--text-primary)]">`/api/spotify/login` · `/api/auth/google/authorize`</div>
-                <p className="mt-1 text-[13px] text-[color:var(--text-secondary)]">Abre os fluxos de autenticação das contas.</p>
               </div>
             </div>
-          </div>
-          
-          <TVIntegrationCard />
-        </div>
 
-        <div className="flex min-w-0 flex-col gap-5">
-          <div className="alfredo-card p-6">
-            <SectionHeading
-              eyebrow="Próximas conexões"
-              title="Futuras integrações"
-              subtitle="Os cards em breve ocupam o grid com peso e intenção, mesmo sem dados configurados."
-            />
-
-            <div className="mt-5 grid gap-4 md:grid-cols-2">
-              {[
-                { name: 'Philips Hue', subtitle: 'Cenas, zonas e automações', tone: 'info', icon: Sparkles },
-                { name: 'Casa Segura', subtitle: 'Sensores, portas e alertas', tone: 'danger', icon: Shield },
-                { name: 'Música local', subtitle: 'Players e rádios internos', tone: 'success', icon: Music2 },
-              ].map((item) => {
-                const Icon = item.icon;
-                return (
-                  <div key={item.name} className="alfredo-card border-dashed border-white/10 p-4 opacity-80">
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/[0.03] text-[color:var(--text-secondary)]">
-                        <Icon className="h-5 w-5" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-[15px] font-semibold text-[color:var(--text-primary)]">{item.name}</div>
-                        <div className="mt-1 text-[13px] text-[color:var(--text-secondary)]">{item.subtitle}</div>
-                      </div>
-                    </div>
-                    <div className="mt-4">
-                      <StatusPulse label="Em breve" tone="info" />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            <TVIntegrationCard />
           </div>
         </div>
-
       </div>
 
       <Modal open={showHelp} onClose={() => setShowHelp(false)} title="Como configurar o Spotify" maxWidth="max-w-lg">
-        <ol className="flex flex-col gap-5 text-sm text-[color:var(--text-secondary)]">
-          <li className="flex gap-3">
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#1DB954]/20 text-xs font-bold text-[#1DB954] mt-0.5">1</span>
-            <div>
-              <p className="font-medium text-[color:var(--text-primary)]">Acesse o Spotify for Developers</p>
-              <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener noreferrer"
-                 className="text-[#1DB954] hover:underline flex items-center gap-1 mt-1">
-                developer.spotify.com/dashboard <ExternalLink className="w-3 h-3" />
-              </a>
-            </div>
-          </li>
-
-          <li className="flex gap-3">
-            <span className="w-6 h-6 rounded-full bg-[#1DB954]/20 text-[#1DB954] flex items-center justify-center text-xs font-bold shrink-0 mt-0.5">2</span>
-            <div>
-              <p className="font-medium text-zinc-100">Crie um App</p>
-              <p className="text-zinc-400 mt-1">Clique em "Create App", dê qualquer nome e descrição.</p>
-            </div>
-          </li>
-
-          <li className="flex gap-3">
-            <span className="w-6 h-6 rounded-full bg-[#1DB954]/20 text-[#1DB954] flex items-center justify-center text-xs font-bold shrink-0 mt-0.5">3</span>
-            <div>
-              <p className="font-medium text-zinc-100">Copie as credenciais</p>
-              <p className="text-zinc-400 mt-1">Na tela do App, copie o <strong>Client ID</strong> e o <strong>Client Secret</strong>.</p>
-            </div>
-          </li>
-
-          <li className="flex gap-3">
-            <span className="w-6 h-6 rounded-full bg-[#1DB954]/20 text-[#1DB954] flex items-center justify-center text-xs font-bold shrink-0 mt-0.5">4</span>
-            <div>
-              <p className="font-medium text-zinc-100">Cole os dados aqui no Dashboard</p>
-              <p className="text-zinc-400 mt-1">Preencha os campos acima e clique em <strong>"Salvar Credenciais"</strong>.</p>
-            </div>
-          </li>
-
-          <li className="flex gap-3">
-            <span className="w-6 h-6 rounded-full bg-[#1DB954]/20 text-[#1DB954] flex items-center justify-center text-xs font-bold shrink-0 mt-0.5">5</span>
-            <div>
-              <p className="font-medium text-zinc-100">Adicione o Redirect URI no Spotify</p>
-              <p className="text-zinc-400 mt-1">No seu App em "Edit Settings" → "Redirect URIs", adicione:</p>
-              <code className="block mt-2 px-3 py-2 bg-zinc-800 rounded-lg text-[#1DB954] text-xs break-all">
-                http://127.0.0.1:10001/api/spotify/callback
-              </code>
-              <p className="text-zinc-500 text-xs mt-2">Clique em "Add" e depois "Save".</p>
-            </div>
-          </li>
-
-          <li className="flex gap-3">
-            <span className="w-6 h-6 rounded-full bg-[#1DB954]/20 text-[#1DB954] flex items-center justify-center text-xs font-bold shrink-0 mt-0.5">6</span>
-            <div>
-              <p className="font-medium text-zinc-100">Abra um SSH Tunnel</p>
-              <p className="text-zinc-400 mt-1">No seu computador, abra o terminal e execute:</p>
-              <code className="block mt-2 px-3 py-2 bg-zinc-800 rounded-lg text-[#1DB954] text-xs break-all">
-                ssh -L 10001:localhost:10001 pvserver@192.168.0.56
-              </code>
-              <p className="text-zinc-500 text-xs mt-2">Isso faz com que <strong>127.0.0.1:10001</strong> no seu PC aponte para o servidor Alfredo (necessário porque o Spotify bloqueia HTTP em IPs não-loopback).</p>
-            </div>
-          </li>
-
-          <li className="flex gap-3">
-            <span className="w-6 h-6 rounded-full bg-[#1DB954]/20 text-[#1DB954] flex items-center justify-center text-xs font-bold shrink-0 mt-0.5">7</span>
-            <div>
-              <p className="font-medium text-zinc-100">Conecte sua conta</p>
-              <p className="text-zinc-400 mt-1">Com o SSH tunnel aberto, acesse <strong>http://127.0.0.1:10001</strong> no navegador e clique em <strong>"Conectar Spotify"</strong>. Faça login e autorize. Pronto!</p>
-              <p className="text-zinc-500 text-xs mt-2">Após conectar, você pode fechar o SSH tunnel e voltar a usar o endereço normal <strong>http://192.168.0.56:10001</strong>.</p>
-            </div>
-          </li>
-        </ol>
-
-        <div className="mt-6 p-4 bg-zinc-800/50 rounded-xl">
-          <p className="text-xs text-zinc-400">
-            <strong className="text-zinc-300">Requerimento:</strong> Sua conta Spotify precisa ser
-            {' '}<strong className="text-zinc-300">Premium</strong> para controle de reprodução por API.
-            Contas Free não conseguem tocar música pelo Alfredo.
+        <div className="space-y-3 text-xs leading-relaxed text-[color:var(--text-secondary)]">
+          <p>
+            1. Acesse{' '}
+            <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener noreferrer" className="text-emerald-400 hover:underline inline-flex items-center gap-1">
+              developer.spotify.com/dashboard <ExternalLink className="h-3 w-3" />
+            </a>{' '}
+            e crie um App.
           </p>
+          <p>2. Copie o <strong>Client ID</strong> e o <strong>Client Secret</strong> e salve acima.</p>
+          <p>
+            3. Em Redirect URIs adicione:{' '}
+            <code className="rounded bg-black/40 px-1.5 py-0.5 text-emerald-400">http://127.0.0.1:10001/api/spotify/callback</code>
+          </p>
+          <button onClick={() => setShowHelp(false)} className="mt-2 w-full rounded-xl bg-brass-500 py-2.5 text-xs font-semibold text-zinc-950 hover:bg-brass-400">
+            Entendi
+          </button>
         </div>
-
-        <button onClick={() => setShowHelp(false)} className="mt-6 w-full rounded-xl bg-[#1DB954] py-3 text-sm font-bold text-black transition-all hover:bg-[#169c46]">
-          Entendi, vou configurar!
-        </button>
       </Modal>
     </>
   );

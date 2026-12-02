@@ -192,7 +192,7 @@ export function LibraryTab() {
   };
 
   return (
-    <div className="flex h-full flex-col gap-6 overflow-y-auto pb-10 pr-2">
+    <div className="flex flex-col gap-4 md:gap-5 pb-28 md:pb-10">
       <audio ref={audioRef} className="hidden" controls={false} onCanPlay={handleAudioCanPlay} onError={handleAudioError} onEnded={handleAudioEnded} />
       {/* Header Zone */}
       <div className="alfredo-card relative overflow-hidden p-5 md:p-6">

@@ -208,7 +208,7 @@ export function RoutinesTab() {
   };
 
   return (
-    <div className="relative flex h-full flex-col gap-5 overflow-y-auto pb-10 pr-2">
+    <div className="relative flex flex-col gap-4 md:gap-5 pb-28 md:pb-10">
       <Modal open={showHelp} onClose={() => setShowHelp(false)} title="Como montar rotinas inteligentes?" maxWidth="max-w-md">
         <ul className="space-y-3 text-sm text-[color:var(--text-secondary)]">
           <li><strong className="text-[color:var(--text-primary)]">Super Prompt:</strong> O Alfredo junta todos os blocos que você adicionar e converte em um único super-comando para a Inteligência Artificial executar na sequência.</li>

@@ -207,7 +207,7 @@ function SatellitesTabContent() {
 
   if (isLoading) {
     return (
-      <div className="flex h-full flex-col gap-5 overflow-y-auto pb-10 pr-2">
+      <div className="flex flex-col gap-4 md:gap-5 pb-28 md:pb-10">
         <SectionHeading
           eyebrow="Alfredo"
           title="Controle de Frota"
@@ -237,7 +237,7 @@ function SatellitesTabContent() {
   }
 
   return (
-    <div className="flex h-full flex-col gap-5 overflow-y-auto pb-10 pr-2">
+    <div className="flex flex-col gap-4 md:gap-5 pb-28 md:pb-10">
       <SectionHeading
         eyebrow="Alfredo"
         title="Controle de Frota"

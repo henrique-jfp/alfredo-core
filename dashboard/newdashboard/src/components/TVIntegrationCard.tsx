@@ -76,7 +76,7 @@ export function TVIntegrationCard() {
 
   if (loading) {
     return (
-      <div className="alfredo-card flex h-[300px] w-full flex-col gap-4 p-6 md:w-[400px]">
+      <div className="alfredo-card flex h-[280px] w-full flex-col gap-4 p-4 md:p-5">
         <div className="flex items-center gap-4">
           <SkeletonBlock className="h-[52px] w-[52px] rounded-2xl" />
           <div className="flex-1 space-y-2">
@@ -106,7 +106,7 @@ export function TVIntegrationCard() {
   }
 
   return (
-    <div className="alfredo-card flex h-fit w-full flex-col gap-4 p-6 md:w-[400px]">
+    <div className="alfredo-card flex h-fit w-full flex-col gap-4 p-4 md:p-5">
       <div className="flex items-center gap-4 relative">
         <div className="flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#1428A0] to-[#0D1B6E] text-white shadow-[0_0_20px_rgba(20,40,160,0.22)]">
           <Tv className="w-7 h-7" />

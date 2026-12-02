@@ -83,7 +83,7 @@ export function DreamsTab() {
   };
 
   return (
-    <div className="flex h-full flex-col gap-5 overflow-y-auto pb-10 pr-2">
+    <div className="flex flex-col gap-4 md:gap-5 pb-28 md:pb-10">
       <div className="alfredo-card relative overflow-hidden p-5 md:p-6">
         <div className="absolute right-0 top-0 h-56 w-56 translate-x-1/3 -translate-y-1/3 rounded-full bg-brass-500/10 blur-[80px]" />
         <div className="relative z-10 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">

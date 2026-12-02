@@ -87,7 +87,7 @@ export function SettingsTab() {
   };
 
   return (
-    <div className="flex h-full flex-col gap-5 overflow-y-auto pb-10 pr-2">
+    <div className="flex flex-col gap-4 md:gap-5 pb-28 md:pb-10">
       <SectionHeading
         eyebrow="Sistema"
         title="Configurações"
@@ -97,7 +97,7 @@ export function SettingsTab() {
 
       <div className="grid gap-5 xl:grid-cols-[1.05fr_0.95fr]">
         <div className="flex min-h-0 flex-col gap-5">
-          <div className="alfredo-card p-6">
+          <div className="alfredo-card p-4 md:p-5">
             <div className="flex items-center gap-4 border-b border-white/5 pb-4">
               <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-indigo-500/10 text-indigo-400">
                 <Mic className="h-5 w-5" />
@@ -144,7 +144,7 @@ export function SettingsTab() {
             </div>
           </div>
 
-          <div className="alfredo-card p-6">
+          <div className="alfredo-card p-4 md:p-5">
             <div className="flex items-center gap-4 border-b border-white/5 pb-4">
               <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-brass-500/10 text-brass-400">
                 <Rss className="h-5 w-5" />
@@ -196,7 +196,7 @@ export function SettingsTab() {
         </div>
 
         <div className="flex min-h-0 flex-col gap-5">
-          <div className="alfredo-card p-6">
+          <div className="alfredo-card p-4 md:p-5">
             <SectionHeading
               eyebrow="Localização"
               title="Meus endereços"
@@ -291,7 +291,7 @@ export function SettingsTab() {
             </div>
           </div>
 
-          <div className="alfredo-card p-6">
+          <div className="alfredo-card p-4 md:p-5">
             <SectionHeading
               eyebrow="Aparência"
               title="Swatches com preview"

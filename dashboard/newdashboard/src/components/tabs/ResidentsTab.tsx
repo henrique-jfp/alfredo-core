@@ -195,7 +195,7 @@ export function ResidentsTab() {
   const isConnected = instStatus?.status === 'open';
 
   return (
-    <div className="space-y-6 pb-24">
+    <div className="space-y-6 pb-28 md:pb-10">
       {feedback && (
         <div
           className={`flex items-center gap-2 rounded-2xl border px-4 py-3 text-sm ${
@@ -210,7 +210,7 @@ export function ResidentsTab() {
       )}
 
       {/* Card 1: Instância Exclusiva WhatsApp */}
-      <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-6 backdrop-blur-xl">
+      <div className="alfredo-card p-4 md:p-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/10 bg-emerald-500/15 text-emerald-300">
@@ -231,7 +231,7 @@ export function ResidentsTab() {
               className={`rounded-full px-3 py-1 text-xs font-medium border ${
                 isConnected
                   ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                  : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                  : 'border-amber-500/40 bg-amber-500/15 text-brass-300'
               }`}
             >
               {isConnected ? '● Conectado' : `○ ${instStatus?.status || 'Verificando...'}`}
@@ -288,9 +288,9 @@ export function ResidentsTab() {
       </div>
 
       {/* Card 2: Novo Morador */}
-      <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-6 backdrop-blur-xl">
+      <div className="alfredo-card p-4 md:p-5">
         <div className="mb-4 flex items-center gap-2">
-          <Plus className="h-5 w-5 text-amber-300" />
+          <Plus className="h-5 w-5 text-brass-300" />
           <h3 className="text-base font-semibold text-white">Adicionar Morador</h3>
         </div>
 
@@ -300,7 +300,7 @@ export function ResidentsTab() {
             placeholder="Nome (ex: Natasha, Laura)"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            className="rounded-xl border border-white/10 bg-black/30 px-3 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-amber-400/50 focus:outline-none"
+            className="rounded-xl border border-white/10 bg-black/30 px-3 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-brass-400/50 focus:outline-none"
             required
           />
           <input
@@ -308,13 +308,13 @@ export function ResidentsTab() {
             placeholder="WhatsApp (ex: 21999999999)"
             value={phone}
             onChange={(e) => setPhone(e.target.value)}
-            className="rounded-xl border border-white/10 bg-black/30 px-3 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-amber-400/50 focus:outline-none"
+            className="rounded-xl border border-white/10 bg-black/30 px-3 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-brass-400/50 focus:outline-none"
             required
           />
           <select
             value={defaultRoom}
             onChange={(e) => setDefaultRoom(e.target.value)}
-            className="rounded-xl border border-white/10 bg-zinc-900 px-3 py-2.5 text-sm text-white focus:border-amber-400/50 focus:outline-none"
+            className="rounded-xl border border-white/10 bg-zinc-900 px-3 py-2.5 text-sm text-white focus:border-brass-400/50 focus:outline-none"
           >
             {ROOM_OPTIONS.map((r) => (
               <option key={r.id} value={r.id}>{r.label}</option>
@@ -323,18 +323,18 @@ export function ResidentsTab() {
           <button
             type="submit"
             disabled={saving}
-            className="rounded-xl bg-amber-500/90 px-4 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-amber-400 disabled:opacity-50"
+            className="rounded-xl bg-brass-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-brass-400 disabled:opacity-50"
           >
             {saving ? 'Salvando...' : 'Cadastrar Morador'}
           </button>
 
           <div className="flex flex-wrap items-center gap-5 pt-1 text-xs text-zinc-300 md:col-span-4">
             <label className="flex cursor-pointer items-center gap-2">
-              <input type="checkbox" checked={isAdmin} onChange={(e) => setIsAdmin(e.target.checked)} className="accent-amber-400" />
+              <input type="checkbox" checked={isAdmin} onChange={(e) => setIsAdmin(e.target.checked)} className="accent-brass-400" />
               <span>Admin (recebe alertas de Healthcheck)</span>
             </label>
             <label className="flex cursor-pointer items-center gap-2">
-              <input type="checkbox" checked={canCommand} onChange={(e) => setCanCommand(e.target.checked)} className="accent-amber-400" />
+              <input type="checkbox" checked={canCommand} onChange={(e) => setCanCommand(e.target.checked)} className="accent-brass-400" />
               <span>Pode controlar a casa pelo WhatsApp</span>
             </label>
           </div>
@@ -342,10 +342,10 @@ export function ResidentsTab() {
       </div>
 
       {/* Card 3: Lista de Moradores */}
-      <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-6 backdrop-blur-xl">
+      <div className="alfredo-card p-4 md:p-5">
         <div className="mb-4 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Users className="h-5 w-5 text-amber-300" />
+            <Users className="h-5 w-5 text-brass-300" />
             <h3 className="text-base font-semibold text-white">Moradores Cadastrados ({residents.length})</h3>
           </div>
           <span className="text-xs text-zinc-400">
@@ -363,7 +363,7 @@ export function ResidentsTab() {
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-base font-semibold text-white">{res.name}</span>
                   {res.is_admin && (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-400/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-300">
+                    <span className="inline-flex items-center gap-1 rounded-full border border-brass-400/35 bg-brass-500/15 px-2.5 py-0.5 text-[11px] font-medium text-brass-300">
                       <ShieldCheck className="h-3 w-3" /> Admin
                     </span>
                   )}
