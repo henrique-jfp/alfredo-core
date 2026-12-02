@@ -21,7 +21,7 @@ logger = logging.getLogger("alfredo.voice_pipeline")
 _WAKE_WORDS = [
     "alfredo", "alfre", "fredo", "al fredo",
     "hey alfredo", "ok alfredo",
-    "alexa", "alex", "é alexa", "é alex", "alex e",
+    "alexa", "alex", "alexia", "aleca", "aleksa", "é alexa", "é alex", "alex e",
 ]
 
 # Respostas de confirmação tão curtas que não merecem TTS
@@ -276,7 +276,32 @@ async def process_audio_pipeline(
                     break
             if not text_after_wake:
                 logger.info(f"Ignorando '{transcribed_text}': apenas wake word, sem comando.")
+                try:
+                    db.delete(interaction)
+                    db.commit()
+                except Exception:
+                    pass
                 return
+
+            # Filtro de dupla confirmação (OWW + Whisper):
+            # Evita falsos positivos da TV em satélites físicos. Não se aplica ao microfone
+            # push-to-talk do dashboard nem quando há sessão interativa mãos-livres ativa.
+            if device_id != "dashboard-virtual-mic" and not _has_wake_word(transcribed_text):
+                from datetime import datetime, timezone
+                has_active_session = db.query(models.SessionState).filter(
+                    models.SessionState.room_id == room_id,
+                    models.SessionState.expires_at > datetime.now(timezone.utc),
+                ).first() is not None
+                if not has_active_session:
+                    logger.info(
+                        f"🛡️ [DUPLA CONFIRMAÇÃO] Ignorando falso positivo da TV/ambiente (sem wake word): '{transcribed_text}'"
+                    )
+                    try:
+                        db.delete(interaction)
+                        db.commit()
+                    except Exception:
+                        pass
+                    return
 
             interaction.input_text = transcribed_text
             db.commit()
@@ -290,7 +315,7 @@ async def process_audio_pipeline(
 
     # 3a. Guard: rejeita se não houver wake word (a menos que em sessão ativa ou push-to-talk do painel)
     # Como o satélite usa OpenWakeWord, ele já filtra e envia apenas o comando.
-    # Removendo a checagem de _has_wake_word do servidor.
+    # Dupla confirmação _has_wake_word aplicada acima (antes de salvar no DB).
 
     # 3b. Roteamento de Intenção (Streaming Real)
     t_llm_start = _time.time()
