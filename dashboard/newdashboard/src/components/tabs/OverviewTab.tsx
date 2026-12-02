@@ -87,7 +87,7 @@ const TimerPill = React.memo(function TimerPill({
 
   useEffect(() => {
     const update = () => {
-      const diff = new Date(timer.trigger_at).getTime() - Date.now();
+      const diff = new Date(timer.expires_at).getTime() - Date.now();
       if (diff <= 0) {
         setRemaining('Agora');
         return;
@@ -101,7 +101,7 @@ const TimerPill = React.memo(function TimerPill({
     update();
     const id = setInterval(update, 1000);
     return () => clearInterval(id);
-  }, [timer.trigger_at]);
+  }, [timer.expires_at]);
 
   return (
     <div className="flex items-center justify-between gap-2 rounded-xl border border-brass-500/20 bg-brass-500/[0.08] px-3 py-2 text-xs">
@@ -258,9 +258,12 @@ export function OverviewTab() {
 
   const groupedCompras = useMemo(() => {
     return lists.compras.reduce((acc, item) => {
-      const key = (item.list_name || 'Geral').trim();
+      const raw = item.content || '';
+      const match = raw.match(/^\[([^\]]+)\]\s*(.*)$/);
+      const key = match ? match[1].trim() : ((item as any).list_name || 'Geral').trim();
+      const label = match ? match[2].trim() : raw;
       if (!acc[key]) acc[key] = [];
-      acc[key].push(item);
+      acc[key].push({ ...item, content: label });
       return acc;
     }, {} as Record<string, ListItem[]>);
   }, [lists.compras]);
@@ -296,16 +299,16 @@ export function OverviewTab() {
                 </div>
                 <div className="flex items-baseline justify-end gap-1.5">
                   <span className="text-xl md:text-2xl font-semibold text-[color:var(--text-primary)] leading-none">
-                    {Math.round(weather.temperature)}°
+                    {Math.round(parseFloat(String(weather.temperature)))}°
                   </span>
                   <span className="text-[11px] text-[color:var(--text-secondary)] truncate max-w-[72px] md:max-w-none">
                     {weather.description}
                   </span>
                 </div>
-                {(weather.temp_max !== undefined || weather.temp_min !== undefined) && (
+                {(weather.max_temp || weather.min_temp) && (
                   <div className="mt-0.5 flex items-center justify-end gap-1.5 text-[10px] font-mono text-[color:var(--text-tertiary)]">
-                    <span className="text-rose-300/80">↑{Math.round(weather.temp_max ?? weather.temperature)}°</span>
-                    <span className="text-sky-300/80">↓{Math.round(weather.temp_min ?? weather.temperature)}°</span>
+                    <span className="text-rose-300/80">↑{Math.round(parseFloat(String(weather.max_temp || weather.temperature)))}°</span>
+                    <span className="text-sky-300/80">↓{Math.round(parseFloat(String(weather.min_temp || weather.temperature)))}°</span>
                   </div>
                 )}
               </div>
@@ -571,7 +574,7 @@ export function OverviewTab() {
                           className="flex items-center gap-2.5 rounded-xl border border-white/[0.05] bg-black/20 px-3 py-2 text-[13px] text-[color:var(--text-primary)]"
                         >
                           <span className="h-1.5 w-1.5 rounded-full bg-brass-400 shrink-0" />
-                          <span className="truncate">{item.item}</span>
+                          <span className="truncate">{item.content}</span>
                         </div>
                       ))}
                     </div>
@@ -591,7 +594,7 @@ export function OverviewTab() {
                       className="flex items-center gap-2.5 rounded-xl border border-white/[0.05] bg-black/20 px-3 py-2 text-[13px] text-[color:var(--text-primary)]"
                     >
                       <CheckSquare className="h-3.5 w-3.5 text-brass-400/70 shrink-0" />
-                      <span className="truncate">{item.item}</span>
+                      <span className="truncate">{item.content}</span>
                     </div>
                   ))}
                 </div>
