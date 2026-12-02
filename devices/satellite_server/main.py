@@ -616,7 +616,7 @@ def find_input_device(name_substring: Optional[str]) -> tuple[Optional[int], int
         preferred_terms = []
         if name_substring:
             preferred_terms.append(name_substring)
-        preferred_terms.extend(["omnivision", "ps3 eye", "ps3", "eye", "usb camera", "aec_source", "pulse", "default"])
+        preferred_terms.extend(["usb camera", "hw:1,0", "ps3 eye", "omnivision", "aec_source", "pulse", "default"])
 
 
         for term in preferred_terms:
@@ -646,7 +646,7 @@ def open_input_stream(
     device_index: Optional[int], device_channels: int, samplerate: float, callback
 ) -> sd.InputStream:
     """Abre o stream tentando a taxa preferida e depois o sample rate nativo do device."""
-    attempts: list[float] = [48000.0, 16000.0, float(samplerate or CFG.rate)]
+    attempts: list[float] = [16000.0, 48000.0, float(samplerate or CFG.rate)]
 
     for rate in attempts:
         try:

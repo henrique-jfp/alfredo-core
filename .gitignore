@@ -40,3 +40,8 @@ node_modules/
 # Modelos Pesados de IA
 core/voice/stt/models/
 core/voice/tts/models/
+
+# Logs rotacionados, backups locais e estado de runtime
+*.log.*
+*.bak
+data/healthcheck_state.json

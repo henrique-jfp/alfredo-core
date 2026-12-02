@@ -257,3 +257,20 @@ class TuyaCommand(Base):
     payload_base64 = Column(String, nullable=False)
     room_id = Column(String, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class Resident(Base):
+    """Moradores da casa cadastrados para notificações e comandos via WhatsApp."""
+    __tablename__ = "residents"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, nullable=False)
+    phone = Column(String, unique=True, index=True, nullable=False)
+    default_room_id = Column(String, default="ROOM_LIVING", nullable=False)
+    is_admin = Column(Boolean, default=False)
+    notify_calendar = Column(Boolean, default=True)
+    notify_lists = Column(Boolean, default=True)
+    notify_baby = Column(Boolean, default=True)
+    can_command = Column(Boolean, default=True)
+    is_active = Column(Boolean, default=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())

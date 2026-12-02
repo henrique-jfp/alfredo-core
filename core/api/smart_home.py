@@ -1,3 +1,4 @@
+import logging
 """
 API REST para gerenciamento de cômodos (rooms) e dispositivos inteligentes
 (smart_devices). Segue o mesmo padrão de core/api/tv.py.

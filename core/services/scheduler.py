@@ -85,11 +85,17 @@ class SchedulerManager:
                 sleep_times = [900]
 
                 if next_timer:
-                    delta = (next_timer.expires_at - now).total_seconds()
+                    _exp = next_timer.expires_at
+                    if _exp.tzinfo is None:
+                        _exp = _exp.replace(tzinfo=timezone.utc)
+                    delta = (_exp - now).total_seconds()
                     sleep_times.append(max(0, delta))
 
                 if next_event:
-                    delta = (next_event - now).total_seconds()
+                    _evt = next_event
+                    if hasattr(_evt, 'tzinfo') and _evt.tzinfo is None:
+                        _evt = _evt.replace(tzinfo=timezone.utc)
+                    delta = (_evt - now).total_seconds()
                     sleep_times.append(max(0, delta))
 
                 if has_routines:
@@ -107,7 +113,8 @@ class SchedulerManager:
                     pass
 
             except Exception as e:
-                logger.error(f"Erro no loop do scheduler: {e}")
+                import traceback
+                logger.error(f"Erro no loop do scheduler: {e}\n{traceback.format_exc()}")
                 await asyncio.sleep(5)
 
     def stop(self):
@@ -138,22 +145,9 @@ class SchedulerManager:
                 tts_filename = None
                 if timer.timer_type == "timer":
                     if timer.message:
-                        from core.brain.router import get_router
-                        import asyncio
-                        
-                        router = get_router()
-                        context = {
-                            "room_id": timer.room_id if timer.room_id != "all" else "ROOM_LIVING",
-                            "device_id": "timer_system",
-                            "db": db,
-                            "ws_tasks": []
-                        }
-                        
-                        prompt = f"Um alarme/lembrete agendado pelo usuário acabou de tocar. A mensagem do lembrete é: '{timer.message}'. Fale diretamente para o usuário de forma amigável, proativa e natural, avisando que o tempo esgotou e entregando o recado."
-                        
-                        text_to_speak = await asyncio.to_thread(router.process, prompt, context)
-                        if not text_to_speak or text_to_speak.strip() == "Ok.":
-                            text_to_speak = f"Com licença! O timer '{timer.message}' finalizou!"
+                        # Gera mensagem diretamente sem passar pelo router/LLM
+                        # para evitar que o SemanticRouter intercepte e crie novos timers
+                        text_to_speak = f"Com licença! O seu lembrete acabou de tocar: {timer.message}."
                     else:
                         dur = timer.duration_seconds
                         if dur < 60:
@@ -165,22 +159,9 @@ class SchedulerManager:
                             hrs = dur // 3600
                             desc = f"{hrs} hora{'s' if hrs > 1 else ''}"
                             
-                        from core.brain.router import get_router
-                        import asyncio
-                        
-                        router = get_router()
-                        context = {
-                            "room_id": timer.room_id if timer.room_id != "all" else "ROOM_LIVING",
-                            "device_id": "timer_system",
-                            "db": db,
-                            "ws_tasks": []
-                        }
-                        
-                        prompt = f"Um cronômetro/timer de {desc} que o usuário pediu acabou de tocar (o usuário não especificou o motivo). Avise ele de forma natural, amigável e direta que o tempo de {desc} acabou."
-                        
-                        text_to_speak = await asyncio.to_thread(router.process, prompt, context)
-                        if not text_to_speak or text_to_speak.strip() == "Ok.":
-                            text_to_speak = f"Com licença, o seu timer de {desc} finalizou!"
+                        # Gera mensagem diretamente sem passar pelo router/LLM
+                        # para evitar que o SemanticRouter intercepte e crie novos timers
+                        text_to_speak = f"Com licença! O seu timer de {desc} finalizou!"
                     
                     tts_filename = f"timer_{timer.id}_{int(time.time())}.wav"
                     temp_dir = os.path.join(os.getcwd(), "tmp")
@@ -317,7 +298,7 @@ class SchedulerManager:
                         "room_id": event.room_id if event.room_id != "all" else "ROOM_LIVING",
                         "device_id": "event_system",
                         "db": db,
-                        "ws_tasks": []
+                        "ws_tasks": [], "_skip_semantic_router": True
                     }
                     prompt = f"Fale diretamente com o usuário para lembrá-lo proativamente que ele tem um compromisso {tempo_str}. O compromisso é '{event.title}' às {hora_str}. Seja natural, direto e amigável (sem enrolação)."
                     
@@ -464,7 +445,7 @@ async def execute_routine_now(routine_id: int):
             "room_id": routine.room_id,
             "device_id": "routine_system", 
             "db": db,
-            "ws_tasks": []
+            "ws_tasks": [], "_skip_semantic_router": True
         }
         
         response_text = ""

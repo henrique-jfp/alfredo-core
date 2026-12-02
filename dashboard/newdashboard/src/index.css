@@ -17,14 +17,14 @@
 
 :root {
   --bg-base: #0b0c0e;
-  --bg-surface: #15161a;
-  --bg-surface-2: #1e2025;
-  --border-subtle: #26282d;
-  --border-strong: #34363c;
+  --bg-surface: rgba(21, 22, 27, 0.82);
+  --bg-surface-2: rgba(30, 32, 39, 0.72);
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(230, 199, 133, 0.22);
   --text-primary: #f5f3ee;
   --text-secondary: #b8babe;
   --text-tertiary: #7a7b80;
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px -8px rgba(0, 0, 0, 0.5);
+  --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 8px 28px -12px rgba(0, 0, 0, 0.65);
   --shadow-elevated: 0 4px 12px rgba(0, 0, 0, 0.5), 0 16px 40px -12px rgba(0, 0, 0, 0.6);
   --shadow-brass-glow: 0 0 0 1px rgba(212, 162, 78, 0.8), 0 0 24px rgba(212, 162, 78, 0.18);
 }
@@ -54,20 +54,35 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-/* Custom Scrollbar for sleek look */
+/* Custom Scrollbar — ultra-subtle on desktop, hidden on mobile */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 4px;
+  height: 4px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(201, 162, 75, 0.24);
+  background: rgba(255, 255, 255, 0.08);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(201, 162, 75, 0.42);
+  background: rgba(201, 162, 75, 0.38);
+}
+@media (max-width: 768px) {
+  ::-webkit-scrollbar {
+    display: none;
+  }
+  * {
+    scrollbar-width: none;
+  }
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 /* Glass panel utility for re-use */

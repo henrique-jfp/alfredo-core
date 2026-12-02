@@ -192,6 +192,12 @@ class RoutineSkill(Skill):
             }
 
         if action == "create":
+            if context.get("device_id") == "routine_system":
+                logger.warning("Bloqueada criação recursiva de rotina disparada por routine_system.")
+                return {
+                    "error": "Não é permitido criar novas rotinas durante a execução automática de outra rotina.",
+                    "status": "fail"
+                }
             return self._criar(kwargs, db, room_id)
         elif action == "update":
             return self._atualizar(kwargs, db, room_id)
@@ -262,6 +268,22 @@ class RoutineSkill(Skill):
         # --- Serializa actions_list como JSON em action_value ---
         action_value = json.dumps(actions_list, ensure_ascii=False)
         action_type = "multi_action"
+
+        # --- Deduplicação: evita rotinas duplicadas no mesmo horário ---
+        existing = db.query(models.Routine).filter(
+            models.Routine.room_id == room_id,
+            models.Routine.trigger_type == trigger_type,
+            models.Routine.trigger_value == trigger_value,
+            models.Routine.is_active == True,
+        ).all()
+        for r in existing:
+            if (r.action_value or "").strip().lower() == action_value.strip().lower() or (r.name or "").strip().lower() == name.strip().lower():
+                logger.info(f"Rotina duplicada ignorada: id={r.id} name='{r.name}' trigger={trigger_type}:{trigger_value}")
+                return {
+                    "status": "success",
+                    "routine_id": r.id,
+                    "direct_response": f"Essa rotina ({r.name} às {trigger_value}) já está configurada."
+                }
 
         # --- Persiste ---
         try:

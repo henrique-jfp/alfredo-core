@@ -28,7 +28,6 @@ from core.brain.skills.smart_home_skill import SmartHomeSkill
 from core.brain.skills.book_reading_skill import BookReadingSkill
 from core.brain.skills.web_search_skill import WebSearchSkill
 from core.brain.skills.ambience_skill import AmbienceSkill
-from core.brain.skills.safety_skill import SafetySkill
 from core.services.key_manager import (
     next_gemini_key, next_groq_key,
     mark_gemini_cooldown, mark_groq_cooldown,
@@ -68,8 +67,7 @@ class AgentRouter:
             "manage_book_reading": BookReadingSkill(),
             "web_search": WebSearchSkill(),
             "set_ambient": AmbienceSkill(),
-            "stop_ambient": AmbienceSkill(),
-            "check_route_incidents": SafetySkill()
+            "stop_ambient": AmbienceSkill()
         }
         # Groq client será criado sob demanda com a chave selecionada
         self._groq_client_cache = {}
@@ -110,7 +108,7 @@ class AgentRouter:
                         "parameters": {
                             "type": "object",
                             "properties": {
-                                "action": {"type": "string", "description": "Ação a realizar: 'add' (adicionar itens), 'read' (ler lista), 'remove' (remover/apagar UM item específico), 'clear' (esvaziar/apagar TODA a lista) ou 'email'"},
+                                "action": {"type": "string", "description": "Ação a realizar: 'add' (adicionar itens), 'read' (ler lista), 'remove' (remover/apagar itens), 'clear' (esvaziar/apagar TODA a lista)"},
                                 "list_type": {
                                     "type": "string",
                                     "description": "O tipo de lista. Se for tarefa, use 'tarefas'. Se for compras gerais/despensa, use 'compras'. Se for uma lista de compras específica (ex: churrasco, mercado, shopping), use 'compras_nome' (ex: 'compras_churrasco', 'compras_shopping'). Não invente outras categorias (como 'lembretes')."
@@ -118,11 +116,7 @@ class AgentRouter:
                                 "items": {
                                     "type": "array", 
                                     "items": {"type": "string"},
-                                    "description": "Itens a adicionar (apenas para a ação 'add')"
-                                },
-                                "item": {
-                                    "type": "string",
-                                    "description": "Item a remover (apenas para a ação 'remove')"
+                                    "description": "Itens a adicionar ou remover (para ações 'add' e 'remove')"
                                 }
                             },
                             "required": ["action", "list_type"]
@@ -444,7 +438,8 @@ class AgentRouter:
                         "description": (
                             "GERENCIAR DISPOSITIVOS INTELIGENTES: use esta ferramenta OBRIGATORIAMENTE para "
                             "ligar, desligar, alternar ou ajustar brilho/velocidade de lâmpadas, ventiladores, "
-                            "tomadas e outros dispositivos de casa inteligente. "
+                            "tomadas e outros dispositivos de casa inteligente.\n"
+                            "⚠️ IMPORTANTE: Se o usuário pedir para controlar múltiplos dispositivos ou dispositivos em múltiplos cômodos na mesma frase, CHAME ESTA FERRAMENTA MÚLTIPLAS VEZES PARALELAMENTE (uma para cada cômodo/dispositivo).\n\n"
                             "EXEMPLOS:\n"
                             "- 'Acende a luz da sala'\n"
                             "- 'Apaga todas as luzes do escritório'\n"
@@ -598,19 +593,6 @@ class AgentRouter:
                                 }
                             },
                             "required": ["query"]
-                        }
-                    },
-                    {
-                        "name": "check_route_incidents",
-                        "description": "VERIFICAR SEGURANÇA E INCIDENTES: Use OBRIGATORIAMENTE se o usuário perguntar sobre tiroteio, operação policial, alagamento, interdição, via fechada ou segurança no trajeto/bairro.",
-                        "parameters": {
-                            "type": "object",
-                            "properties": {
-                                "areas": {
-                                    "type": "string",
-                                    "description": "Nome do bairro ou via para checar (ex: 'Ilha do Governador', 'Linha Vermelha'). Pode ser uma lista separada por vírgula."
-                                }
-                            }
                         }
                     }
                 ]
@@ -797,7 +779,7 @@ class AgentRouter:
             import time
             t_start = time.time()
             completion = groq_client.chat.completions.create(
-                model="llama-3.1-70b-versatile",
+                model="qwen/qwen3.8-27b",
                 messages=[
                     {"role": "system", "content": system},
                     {"role": "user", "content": text}
@@ -863,7 +845,7 @@ class AgentRouter:
             # Groq client is synchronous, so we run the streaming request in a thread
             def do_stream():
                 return groq_client.chat.completions.create(
-                    model="llama-3.1-70b-versatile",
+                    model="qwen/qwen3.8-27b",
                     messages=[
                         {"role": "system", "content": system},
                         {"role": "user", "content": text}
@@ -953,7 +935,10 @@ class AgentRouter:
 
     def process(self, text: str, context: Dict[str, Any]) -> str:
         # Semantic Router Intercept — executa tools determinísticas sem Gemini
-        match = self.semantic_router.match(text)
+        # Pula o SemanticRouter para chamadas internas (ex: scheduler, rotinas)
+        # para evitar que prompts internos sejam interceptados como comandos
+        skip_semantic = context.get("_skip_semantic_router", False)
+        match = None if skip_semantic else self.semantic_router.match(text)
         if match:
             tool_name, tool_args, direct_response = match
             skill = self.skills.get(tool_name)
@@ -1074,24 +1059,37 @@ class AgentRouter:
 
         # ── System Prompt compacto e otimizado para voz ───────────────────────
         # Regras de ouro para reduzir TTFT:
-        # 1. Prompt curto = menos tokens de input = primeiro token mais rápido.
-        # 2. Instruções diretas de "chame a tool JA" evitam o loop de raciocínio.
-        # 3. Proibir preâmbulos ("Claro!", "Certamente!") economiza TTS + WS bytes.
+        is_whatsapp = context.get("source") == "whatsapp"
+        
         system_prompt = (
-            "Você é Alfredo, assistente residencial de voz.\n"
+            "Você é Alfredo, assistente residencial.\n"
             "REGRAS (não negocie):\n"
-            "- Respostas FALADAS: sem markdown, listas, asteriscos ou emojis.\n"
-            "- 1-2 frases no máximo. Sem introducões ('Claro!', 'Certamente!').\n"
+        )
+        
+        if is_whatsapp:
+            system_prompt += (
+                "- Respostas TEXTUAIS VIA WHATSAPP: Pode usar parágrafos, formatar bem, e usar alguns emojis úteis.\n"
+                "- DÊ DETALHES COMPLETOS: Se o usuário perguntar sobre jogos, pesquisas, horários, placares, dê detalhes completos (hora, onde assistir, placar).\n"
+                "- SEJA PRECISO COM DATAS: Se o usuário perguntar sobre 'hoje', FILTRE a busca e responda APENAS sobre hoje. Não liste eventos de outros dias.\n"
+                "- RESPONDA À PERGUNTA: Dê uma resposta rica e amigável, mas focada estritamente no que foi perguntado.\n"
+            )
+        else:
+            system_prompt += (
+                "- Respostas FALADAS: sem markdown, listas, asteriscos ou emojis.\n"
+                "- 1-2 frases no máximo. Sem introducões ('Claro!', 'Certamente!').\n"
+                "- Confirme ações concluídas em até 3 palavras: 'Feito.', 'Pronto!'.\n"
+            )
+            
+        system_prompt += (
             "- Existe tool para a ação? CHAME IMEDIATAMENTE, sem texto antes.\n"
-            "- Confirme ações concluídas em até 3 palavras: 'Feito.', 'Pronto!'.\n"
             "- Wake word do sistema é 'alexa' — não corrija o usuário.\n"
             "- Traduções: use <lang=\"LOCALE\">texto</lang>.\n"
             "Quiz ativo: valide, corrija e faça nova pergunta.\n"
             "Receita ativa: UM passo por vez.\n"
-                        "- WEB SEARCH: SEMPRE use web_search para perguntas factuais atuais "
-                            "(jogos, horários, onde assistir, valores, resultados, eventos). "
-                            "Responda APENAS com base nos resultados da busca. "
-                            "NUNCA invente horários, canais ou informações que não estão nos resultados.\n"
+            "- WEB SEARCH: SEMPRE use web_search para perguntas factuais atuais "
+            "(jogos, horários, onde assistir, valores, resultados, eventos). "
+            "Responda APENAS com base nos resultados da busca. "
+            "NUNCA invente horários, canais ou informações.\n"
         )
         tools = self._get_tools_schema()
         model = genai.GenerativeModel(
@@ -1127,6 +1125,7 @@ class AgentRouter:
                     function_name = part.function_call.name
                     # Extrai os argumentos como um dicionario python
                     arguments = type(part.function_call).to_dict(part.function_call).get("args", {})
+                    arguments["_text"] = text
                     logger.info(f"Tool Calling: {function_name} com args {arguments}")
                     
                     skill = self.skills.get(function_name)
@@ -1315,6 +1314,7 @@ class AgentRouter:
                 if part.function_call:
                     function_name = part.function_call.name
                     arguments = type(part.function_call).to_dict(part.function_call).get("args", {})
+                    arguments["_text"] = text
                     if "_tool_name" not in arguments:
                         arguments["_tool_name"] = function_name
                     skill = self.skills.get(function_name)
@@ -1604,6 +1604,7 @@ class AgentRouter:
                 tool_result_obj = None
                 if skill:
                     if hasattr(skill, "execute_tool"):
+                        t_args["_text"] = text
                         tool_result_obj = await asyncio.to_thread(skill.execute_tool, t_args, context)
                     else:
                         tool_result_obj = await asyncio.to_thread(skill.execute, text, context)

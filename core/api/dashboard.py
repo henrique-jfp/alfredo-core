@@ -295,6 +295,7 @@ def get_online_satellites(db: Session = Depends(get_db)):
         
     devices = db.query(models.Device).filter(models.Device.device_id.in_(active_ids)).all()
     device_map = {d.device_id: getattr(d, "name", d.device_id) for d in devices}
+    room_map = {d.device_id: d.room_id for d in devices if getattr(d, "room_id", None)}
     
     import yaml
     import os
@@ -320,7 +321,7 @@ def get_online_satellites(db: Session = Depends(get_db)):
     return [
         {
             "device_id": did,
-            "room_id": "UNKNOWN",
+            "room_id": room_map.get(did, "UNKNOWN"),
             "name": device_map.get(did, did),
         } for did in active_ids
     ]

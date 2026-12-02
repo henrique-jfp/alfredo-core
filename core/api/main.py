@@ -499,6 +499,9 @@ app.include_router(library_router)
 from core.api.tuya_router import router as tuya_router
 app.include_router(tuya_router)
 
+from core.api.whatsapp import router as whatsapp_router
+app.include_router(whatsapp_router, prefix="/api/whatsapp")
+
 @app.get("/api/audio/{filename}")
 def get_audio(filename: str):
     """Endpoint para fornecer arquivos de áudio gerados pelo TTS para o hardware baixar."""

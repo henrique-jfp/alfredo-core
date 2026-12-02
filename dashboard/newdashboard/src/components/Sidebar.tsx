@@ -7,6 +7,7 @@ import { type LucideIcon,
   Brain, 
   Cloud, 
   Settings,
+  Users,
   CircleUser,
   SlidersHorizontal,
   House,
@@ -35,7 +36,8 @@ export type TabId =
   | 'configuracoes'
   | 'calendario'
   | 'clima'
-  | 'biblioteca';
+  | 'biblioteca'
+  | 'moradores';
 
 interface SidebarProps {
   activeTab: TabId;
@@ -61,6 +63,7 @@ export function Sidebar({ activeTab, onTabChange }: SidebarProps) {
         { id: 'integracoes', label: 'Integrações', icon: Link2 },
         { id: 'dispositivos', label: 'Ambientes', icon: SlidersHorizontal },
         { id: 'rotinas', label: 'Rotinas', icon: Clock },
+        { id: 'moradores', label: 'Moradores', icon: Users },
       ],
     },
     {
@@ -85,9 +88,9 @@ export function Sidebar({ activeTab, onTabChange }: SidebarProps) {
   return (
     <>
       {/* Desktop Sidebar */}
-      <aside className="hidden md:flex w-[288px] flex-shrink-0 flex-col border-r border-white/5 bg-[linear-gradient(180deg,rgba(19,20,23,0.95)_0%,rgba(11,12,14,0.98)_100%)] px-5 py-5 backdrop-blur-3xl z-40">
+      <aside className="hidden md:flex w-[252px] flex-shrink-0 flex-col border-r border-white/[0.06] bg-[linear-gradient(180deg,rgba(16,17,21,0.96)_0%,rgba(10,11,14,0.99)_100%)] px-4 py-4 backdrop-blur-3xl z-40">
         {/* Logo */}
-        <div className="mb-8 flex items-center gap-4 rounded-2xl border border-white/5 bg-white/[0.02] px-4 py-4 shadow-[0_8px_24px_rgba(0,0,0,0.28)]">
+        <div className="mb-5 flex items-center gap-3 rounded-2xl border border-white/[0.06] bg-white/[0.025] px-3.5 py-3 shadow-[0_8px_24px_rgba(0,0,0,0.28)]">
           <AlfredoOrb state={alfredoState} size="md" pulse={false} className="shrink-0" />
           <div className="flex flex-col">
             <h2 className="text-[18px] font-semibold tracking-tight text-[color:var(--text-primary)]">Alfredo OS</h2>

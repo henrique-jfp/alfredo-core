@@ -329,7 +329,7 @@ export function WebMic() {
       </div>
 
       {/* Main Mic Button - Centralizado no Mobile (um pouco acima da bottom bar), Direita no Desktop */}
-      <div className="fixed bottom-6 left-1/2 z-[70] -translate-x-1/2 md:bottom-8 md:right-8 md:left-auto md:translate-x-0 flex items-center gap-3">
+      <div className="fixed bottom-[18px] left-1/2 z-[70] -translate-x-1/2 md:bottom-7 md:right-7 md:left-auto md:translate-x-0 flex items-center gap-3">
         <button
           onClick={() => {
             if (isRecording) {
@@ -340,7 +340,7 @@ export function WebMic() {
           }}
           disabled={isProcessing || isPlaying}
           className={cn(
-            "flex h-[72px] w-[72px] md:h-16 md:w-16 shrink-0 items-center justify-center rounded-full text-white transition-all duration-300 shadow-[0_8px_32px_rgba(0,0,0,0.5)]",
+            "flex h-[58px] w-[58px] md:h-14 md:w-14 shrink-0 ring-4 ring-[#0b0c0e] items-center justify-center rounded-full text-white transition-all duration-300 shadow-[0_8px_32px_rgba(0,0,0,0.5)]",
             isRecording
               ? "bg-rose-600 shadow-[0_0_30px_rgba(225,29,72,0.42)] scale-110"
               : isProcessing
@@ -351,13 +351,13 @@ export function WebMic() {
           )}
         >
           {isRecording ? (
-            <Square className="w-8 h-8 md:w-6 md:h-6 fill-current" />
+            <Square className="w-6 h-6 md:w-5 md:h-5 fill-current" />
           ) : isProcessing ? (
-            <Loader2 className="w-8 h-8 md:w-6 md:h-6 animate-spin" />
+            <Loader2 className="w-6 h-6 md:w-5 md:h-5 animate-spin" />
           ) : isPlaying ? (
-            <Volume2 className="w-8 h-8 md:w-6 md:h-6 animate-pulse" />
+            <Volume2 className="w-6 h-6 md:w-5 md:h-5 animate-pulse" />
           ) : (
-            <Mic className="w-8 h-8 md:w-6 md:h-6" />
+            <Mic className="w-6 h-6 md:w-5 md:h-5" />
           )}
         </button>
 

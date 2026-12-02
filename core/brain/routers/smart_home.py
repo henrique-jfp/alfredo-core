@@ -211,27 +211,32 @@ def _parse_smart_home(text: str) -> list[dict] | None:
     """
     text = normalize(text)
 
-    # Remove prefixos de wake-word ("alexa", "alex", "alfred", etc.)
+    # Remove prefixos de wake-word ("alexa", "alex", "alfredo", etc.)
     text = re.sub(r"^(alexa?|alfredo?|ok google|hey google|ei google)\b[,.]?\s*", "", text)
 
-    # Detecta cômodo
+    # Verifica complexidade: se tem vários cômodos na mesma frase, delega pro LLM
+    found_rooms = set()
+    for names, r_id, pref in _ROOM_MAP:
+        for name in names:
+            if _has_word(text, name):
+                found_rooms.add(r_id)
+                break
+    if len(found_rooms) > 1:
+        return None  # Múltiplos cômodos → LLM
+
+    # Detecta cômodo principal
     room_info = _extract_room(text)
     room_id = room_info[0] if room_info else None
     scene_prefix = room_info[1] if room_info else None
 
-    # Detecta ação (último verbo ganha se houver conflito)
+    # Detecta ação
     is_on = _has_any(text, _ACTIONS_ON)
     is_off = _has_any(text, _ACTIONS_OFF)
     is_toggle = _has_any(text, _ACTIONS_TOGGLE)
 
-    # Se tem "desliga" e "liga" ao mesmo tempo, último verbo na frase ganha
-    if is_on and is_off:
-        last_on = max((text.rfind(w) for w in _ACTIONS_ON if _has_word(text, w)), default=-1)
-        last_off = max((text.rfind(w) for w in _ACTIONS_OFF if _has_word(text, w)), default=-1)
-        if last_off > last_on:
-            is_on = False
-        else:
-            is_off = False
+    # Se tem comandos mistos (ex: "liga a luz e desliga a tv"), delega pro LLM
+    if (is_on and is_off) or (is_on and is_toggle) or (is_off and is_toggle):
+        return None  # Ações conflitantes → LLM
 
     if not is_on and not is_off and not is_toggle:
         # Exceções: "ventilador 3" ou "luz vermelha" → sem verbo, assumir "ligar"

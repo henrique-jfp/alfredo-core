@@ -1,26 +1,26 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
-import { motion } from 'motion/react';
 import { api } from '../../lib/api';
-import { Stats, HistoryItem, ListItem, TimerItem, Weather, getWeatherKind } from '../../types';
+import { Stats, HistoryItem, ListItem, TimerItem, Weather } from '../../types';
 import {
   Bell,
   CheckSquare,
   Clock,
-  Cpu,
+  Lightbulb,
   MessageSquare,
   ShoppingCart,
-  Zap,
   AlarmClock,
   TimerReset,
-  Activity,
   Sparkles,
+  Send,
+  History,
+  Trash2,
+  Loader2,
+  Zap,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { SpotifyCard } from '../SpotifyCard';
-import { EmptyState, MetricCard, SectionHeading, StatusPulse } from '../ui/DashboardPrimitives';
+import { EmptyState } from '../ui/DashboardPrimitives';
 import { Modal } from '../ui/Modal';
-import { AlfredoOrb } from '../AlfredoOrb';
-import { useAlfredoState } from '../../hooks/useAlfredoState';
 import { useToast } from '../Toast';
 import { WeatherIconByCode } from '../WeatherDisplay';
 import { useIsVisible } from '../../hooks/useIsVisible';
@@ -28,110 +28,102 @@ import { useIsVisible } from '../../hooks/useIsVisible';
 type WidgetKey = 'compras' | 'tarefas' | 'lembretes';
 const RIO_TIME_ZONE = 'America/Sao_Paulo';
 
+interface QuickRoom {
+  id: string;
+  name: string;
+  lightEntityId: string;
+  state: string;
+}
+
 function formatRio(date: Date, options: Intl.DateTimeFormatOptions) {
   return new Intl.DateTimeFormat('pt-BR', { timeZone: RIO_TIME_ZONE, ...options }).format(date);
 }
 
-const ClockDisplay = React.memo(function ClockDisplay({ time }: { time: Date }) {
+function humanizeRoom(roomId?: string | null): string {
+  if (!roomId) return 'Casa';
+  const map: Record<string, string> = {
+    ROOM_LIVING: 'Sala',
+    ROOM_BEDROOM_MASTER: 'Quarto Casal',
+    ROOM_BEDROOM_LAURA: 'Quarto Laura',
+    ROOM_OFFICE: 'Escritório',
+    ROOM_DINING: 'Sala de Jantar',
+    ROOM_KITCHEN: 'Cozinha',
+  };
+  return map[roomId] || roomId.replace('ROOM_', '').replace(/_/g, ' ');
+}
+
+function humanizeDevice(deviceId?: string | null): string {
+  if (!deviceId) return '';
+  if (deviceId.startsWith('whatsapp:')) return `WhatsApp (${deviceId.split(':')[1]})`;
+  if (deviceId === 'server-satellite-sala') return 'Satélite';
+  if (deviceId === 'dashboard-virtual-mic' || deviceId === 'dashboard') return 'Dashboard';
+  if (deviceId === 'routine_system') return 'Rotina';
+  return deviceId;
+}
+
+function shortRoomLabel(name: string): string {
+  return name
+    .replace(/^Quarto Do /i, 'Q. ')
+    .replace(/^Quarto Da /i, 'Q. ')
+    .replace(/^Escritorio$/i, 'Escritório');
+}
+
+function getGreeting(date: Date): string {
+  const hour = Number(formatRio(date, { hour: '2-digit', hour12: false }));
+  if (hour < 12) return 'Bom dia';
+  if (hour < 18) return 'Boa tarde';
+  return 'Boa noite';
+}
+
+const TimerPill = React.memo(function TimerPill({
+  timer,
+  onDelete,
+}: {
+  timer: TimerItem;
+  onDelete: (t: TimerItem) => void;
+}) {
+  const [remaining, setRemaining] = useState('');
+  const isAlarm = timer.timer_type === 'alarm' || (timer.message || '').toLowerCase().includes('despertar');
+
+  useEffect(() => {
+    const update = () => {
+      const diff = new Date(timer.trigger_at).getTime() - Date.now();
+      if (diff <= 0) {
+        setRemaining('Agora');
+        return;
+      }
+      const totalSec = Math.floor(diff / 1000);
+      const h = Math.floor(totalSec / 3600);
+      const m = Math.floor((totalSec % 3600) / 60);
+      const s = totalSec % 60;
+      setRemaining(h > 0 ? `${h}h ${m}m` : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`);
+    };
+    update();
+    const id = setInterval(update, 1000);
+    return () => clearInterval(id);
+  }, [timer.trigger_at]);
+
   return (
-    <div className="flex flex-col shrink-0">
-      <div className="text-[11px] font-medium uppercase tracking-[0.22em] text-[color:var(--text-tertiary)]">
-        {formatRio(time, { weekday: 'long', day: '2-digit', month: 'long' })}
+    <div className="flex items-center justify-between gap-2 rounded-xl border border-brass-500/20 bg-brass-500/[0.08] px-3 py-2 text-xs">
+      <div className="flex items-center gap-2 min-w-0">
+        {isAlarm ? <AlarmClock className="h-3.5 w-3.5 text-brass-300 shrink-0" /> : <TimerReset className="h-3.5 w-3.5 text-brass-300 shrink-0" />}
+        <span className="truncate text-[color:var(--text-primary)] font-medium">{timer.message || (isAlarm ? 'Alarme' : 'Timer')}</span>
       </div>
-      <div className="mt-1 flex items-baseline gap-2">
-        <h1 className="text-5xl font-semibold leading-none tracking-tight text-[color:var(--text-primary)] md:text-6xl" style={{ fontVariantNumeric: 'tabular-nums' }}>
-          {formatRio(time, { hour: '2-digit', minute: '2-digit' })}
-        </h1>
-        <span className="font-mono text-2xl font-medium text-[color:var(--text-tertiary)] md:text-3xl opacity-50">
-          {time.getSeconds().toString().padStart(2, '0')}
-        </span>
+      <div className="flex items-center gap-2 shrink-0">
+        <span className="font-mono text-brass-300 font-semibold">{remaining}</span>
+        <button
+          onClick={() => onDelete(timer)}
+          className="text-zinc-500 hover:text-rose-400 transition-colors"
+          title="Remover"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
       </div>
     </div>
   );
 });
 
-function formatCountdown(expiresAt: string) {
-  const now = Date.now();
-  const end = new Date(expiresAt).getTime();
-  const diff = Math.max(0, Math.floor((end - now) / 1000));
-  const minutes = Math.floor(diff / 60);
-  const seconds = diff % 60;
-  return `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
-}
-
-function TimerCard({
-  timer,
-  onRequestDelete,
-}: {
-  timer: TimerItem;
-  onRequestDelete: (timer: TimerItem) => void;
-}) {
-  const [timeLeft, setTimeLeft] = useState(() => formatCountdown(timer.expires_at));
-
-  useEffect(() => {
-    const tick = () => setTimeLeft(formatCountdown(timer.expires_at));
-    tick();
-    const interval = setInterval(tick, 1000);
-    return () => clearInterval(interval);
-  }, [timer.expires_at]);
-
-  const isAlarm = timer.timer_type === 'alarm' || (timer.message && timer.message.toLowerCase().includes('despertar'));
-  const accent = isAlarm
-    ? 'border-brass-500/20 bg-brass-500/10 text-brass-300'
-    : 'border-blue-500/20 bg-blue-500/10 text-blue-300';
-  const glow = isAlarm
-    ? 'shadow-[0_0_24px_rgba(212,162,78,0.14)]'
-    : 'shadow-[0_0_24px_rgba(96,165,250,0.12)]';
-  const label = isAlarm ? 'Despertador' : 'Timer';
-  const icon = isAlarm
-    ? <AlarmClock className="h-5 w-5 shrink-0 text-brass-400" />
-    : <TimerReset className="h-5 w-5 shrink-0 text-blue-400" />;
-
-  return (
-    <button
-      onClick={() => onRequestDelete(timer)}
-      className={cn(
-        'group flex min-w-0 flex-col justify-between rounded-2xl border p-4 text-left transition-all duration-200 hover:-translate-y-0.5',
-        accent,
-        glow
-      )}
-      title={`Cancelar ${label}`}
-    >
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <div className="alfredo-section-label mb-2">{label}</div>
-          <div className="font-mono text-[24px] font-semibold tracking-tight tabular-nums">{timeLeft}</div>
-        </div>
-        {icon}
-      </div>
-      <div className="mt-3 min-w-0">
-        <div className="truncate text-[13px] font-medium text-[color:var(--text-primary)]">
-          {timer.message || `${label} ativo`}
-        </div>
-        <div className="mt-1 text-[11px] uppercase tracking-[0.16em] text-[color:var(--text-tertiary)]">
-          {formatRio(new Date(timer.expires_at), { hour: '2-digit', minute: '2-digit' })}
-        </div>
-      </div>
-    </button>
-  );
-}
-
-// --- Section entrance variants for motion ---
-const sectionVariants = {
-  hidden: { opacity: 0, y: 20 },
-  visible: (i: number) => ({
-    opacity: 1,
-    y: 0,
-    transition: {
-      delay: i * 0.06,
-      duration: 0.4,
-      ease: [0.25, 0.1, 0.25, 1] as const,
-    },
-  }),
-};
-
 export function OverviewTab() {
-  const { state: alfredoState } = useAlfredoState();
   const { toast } = useToast();
   const { ref, isVisible } = useIsVisible<HTMLDivElement>();
 
@@ -140,7 +132,9 @@ export function OverviewTab() {
   const [lists, setLists] = useState<{ compras: ListItem[]; tarefas: ListItem[] }>({ compras: [], tarefas: [] });
   const [timers, setTimers] = useState<TimerItem[]>([]);
   const [weather, setWeather] = useState<Weather | null>(null);
-  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [quickRooms, setQuickRooms] = useState<QuickRoom[]>([]);
+  const [togglingRoom, setTogglingRoom] = useState<string | null>(null);
+
   const [time, setTime] = useState(new Date());
   const [commandText, setCommandText] = useState('');
   const [isSending, setIsSending] = useState(false);
@@ -150,13 +144,30 @@ export function OverviewTab() {
   const [commandError, setCommandError] = useState<string | null>(null);
   const [confirmDeleteTimer, setConfirmDeleteTimer] = useState<TimerItem | null>(null);
 
-  const fetchData = useCallback(async () => {
-    setIsRefreshing(true);
+  const fetchRooms = useCallback(async () => {
+    try {
+      const r = await fetch('/api/dashboard/ambientes');
+      if (!r.ok) return;
+      const rooms = await r.json();
+      const mapped: QuickRoom[] = [];
+      for (const rm of rooms) {
+        const light = (rm.devices || []).find((d: any) => d.type === 'light');
+        if (light) {
+          mapped.push({
+            id: rm.id,
+            name: rm.name,
+            lightEntityId: light.entity_id,
+            state: light.state || 'unknown',
+          });
+        }
+      }
+      setQuickRooms(mapped);
+    } catch {}
+  }, []);
 
-    // Fetch weather asynchronously
-    api.getWeather().then(weatherData => {
-      if (weatherData) setWeather(weatherData);
-    }).catch(() => null);
+  const fetchData = useCallback(async () => {
+    api.getWeather().then((w) => { if (w) setWeather(w); }).catch(() => null);
+    fetchRooms();
 
     const [statsData, historyData, listsData, timersData] = await Promise.all([
       api.getStats(),
@@ -168,34 +179,45 @@ export function OverviewTab() {
     setHistory(historyData);
     setLists(listsData);
     setTimers(timersData);
-    setTimeout(() => setIsRefreshing(false), 300);
-  }, []);
+  }, [fetchRooms]);
 
   useEffect(() => {
     fetchData();
     const dataInterval = setInterval(() => {
-      // Só faz fetch se o componente está visivel no viewport E a aba do browser está ativa
       if (isVisible && document.visibilityState === 'visible') fetchData();
-    }, 10000);
+    }, 12000);
     const clockInterval = setInterval(() => setTime(new Date()), 1000);
-
-    // Recarrega quando o usuário retorna para a aba (complementa o IntersectionObserver)
-    const handleVisibilityChange = () => {
+    const handleVisibility = () => {
       if (document.visibilityState === 'visible' && isVisible) fetchData();
     };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
+    document.addEventListener('visibilitychange', handleVisibility);
     return () => {
       clearInterval(dataInterval);
       clearInterval(clockInterval);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [fetchData, isVisible]);
+
+  const handleQuickLight = async (room: QuickRoom) => {
+    setTogglingRoom(room.id);
+    try {
+      await fetch('/api/smart-home/offline', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entity_id: room.lightEntityId, action: 'toggle' }),
+      });
+      toast('success', `Luz • ${shortRoomLabel(room.name)}`, 'Comando enviado');
+      fetchRooms();
+    } catch {
+      toast('error', 'Falha ao acionar luz');
+    } finally {
+      setTogglingRoom(null);
+    }
+  };
 
   const handleCommandSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!commandText.trim()) return;
-
     setIsSending(true);
     setCommandError(null);
     const startedAt = performance.now();
@@ -204,12 +226,11 @@ export function OverviewTab() {
       const latency = Math.max(0, Math.round(performance.now() - startedAt));
       setLastCommandLatencyMs(latency);
       setCommandText('');
-      toast('success', 'Comando enviado', `${latency}ms de latência`);
+      toast('success', 'Comando executado', `${latency}ms`);
       fetchData();
     } catch (error) {
-      console.error(error);
       setCommandError(error instanceof Error ? error.message : 'Erro ao enviar comando');
-      toast('error', 'Erro ao enviar comando', error instanceof Error ? error.message : undefined);
+      toast('error', 'Erro ao enviar comando');
     } finally {
       setIsSending(false);
     }
@@ -221,447 +242,409 @@ export function OverviewTab() {
       toast('success', 'Timer removido');
       setConfirmDeleteTimer(null);
       fetchData();
-    } catch (e) {
-      console.error(e);
+    } catch {
       toast('error', 'Erro ao remover timer');
     }
   }, [fetchData, toast]);
 
-  const alarms = timers.filter((t) => t.timer_type === 'alarm' || (t.message && t.message.toLowerCase().includes('despertar')));
-  const activeTimers = timers.filter((t) => t.timer_type === 'timer' && !(t.message && t.message.toLowerCase().includes('despertar')));
-  const hasPinnedTimers = activeTimers.length > 0 || alarms.length > 0;
-  const pinnedTimers =
-    activeTimers.length > 0 && alarms.length > 0
-      ? [activeTimers[0], alarms[0]]
-      : activeTimers.length > 0
-        ? activeTimers.slice(0, 2)
-        : alarms.slice(0, 2);
+  const weatherCode = weather?.weather_code ?? 0;
+  const avgLatency = useMemo(() => {
+    if (lastCommandLatencyMs !== null) return `${lastCommandLatencyMs}ms`;
+    const recent = history.slice(0, 5).filter((h) => typeof h.latency_ms === 'number' && h.latency_ms > 0);
+    if (!recent.length) return '—';
+    const avg = Math.round(recent.reduce((s, h) => s + (h.latency_ms || 0), 0) / recent.length);
+    return `${avg}ms`;
+  }, [history, lastCommandLatencyMs]);
 
-  const recentActivities = useMemo(() => history.slice(0, 6), [history]);
-  const weatherCode = weather?.weather_code ?? -1;
-  const weatherKind = useMemo(() => getWeatherKind(weatherCode), [weatherCode]);
-  const kpis = [
-    { label: 'Conversas', value: stats?.interactions || '—', icon: MessageSquare, tone: 'info' as const, detail: 'Atividade consolidada' },
-    { label: 'Timers', value: stats?.active_timers ?? '—', icon: Clock, tone: 'warning' as const, detail: 'Alarmes e lembretes' },
-    { label: 'Satélites', value: stats?.devices || '—', icon: Cpu, tone: 'success' as const, detail: 'Nós online na rede' },
-    { label: 'IA', value: stats?.ai_requests?.toLocaleString('pt-BR') || '—', icon: Zap, tone: 'brass' as const, detail: `Tokens ${stats?.tokens_used?.toLocaleString('pt-BR') || 0}` },
-  ];
-
-  const widgetCounts = {
-    compras: lists.compras.length,
-    tarefas: lists.tarefas.length,
-    lembretes: timers.length,
-  };
-
-  // --- Greeting based on time of day ---
-  const greeting = useMemo(() => {
-    const hour = time.getHours();
-    if (hour < 6) return 'Boa madrugada';
-    if (hour < 12) return 'Bom dia';
-    if (hour < 18) return 'Boa tarde';
-    return 'Boa noite';
-  }, [time]);
+  const groupedCompras = useMemo(() => {
+    return lists.compras.reduce((acc, item) => {
+      const key = (item.list_name || 'Geral').trim();
+      if (!acc[key]) acc[key] = [];
+      acc[key].push(item);
+      return acc;
+    }, {} as Record<string, ListItem[]>);
+  }, [lists.compras]);
 
   return (
-    <div ref={ref} className="flex h-full flex-col gap-5 overflow-y-auto pr-2 pb-10">
-      {/* ═══════ HERO SECTION — Alfredo Orb + Clock + Weather ═══════ */}
-      <motion.div
-        custom={0}
-        variants={sectionVariants}
-        initial="hidden"
-        animate="visible"
-        className="flex items-start justify-between gap-6 flex-wrap"
-      >
-        {/* Left: Clock */}
-        <div className="flex items-center">
-          <ClockDisplay time={time} />
-        </div>
-
-        {/* Right: Weather animation + temp info + Timers */}
-        <div className="flex items-center gap-4 flex-wrap shrink-0">
-          {hasPinnedTimers && pinnedTimers.slice(0, 2).map((timer) => (
-            <TimerCard key={timer.id} timer={timer} onRequestDelete={setConfirmDeleteTimer} />
-          ))}
-          {weather ? (
-            <div className="alfredo-card p-4 md:p-5 flex items-center gap-5 shrink-0">
-              <WeatherIconByCode code={weatherCode} size="md" />
-              <div className="flex flex-col min-w-0">
-                <span className="text-[12px] font-semibold uppercase tracking-[0.2em] text-[color:var(--text-tertiary)] mb-1.5">
-                  {greeting}
-                </span>
-                <div className="flex items-end gap-3.5">
-                  <span className="text-[40px] md:text-[48px] font-bold leading-none text-white tabular-nums tracking-tighter">
-                    {weather.temperature}°
-                  </span>
-                  <div className="flex flex-col pb-1.5">
-                    <span className="text-[14px] font-medium capitalize text-[color:var(--text-secondary)] leading-tight">
-                      {weather.description}
-                    </span>
-                    <div className="mt-1 flex items-center gap-2.5 text-[11px] font-mono">
-                      <span className="flex items-center gap-0.5 text-rose-300/90">↑ {weather.max_temp}°</span>
-                      <span className="flex items-center gap-0.5 text-sky-300/90">↓ {weather.min_temp}°</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
+    <div ref={ref} className="space-y-4 md:space-y-5 pb-28 md:pb-10">
+      {/* 1. UNIFIED HERO HEADER */}
+      <section className="alfredo-card p-4 md:p-6">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-[10px] md:text-[11px] font-semibold uppercase tracking-[0.2em] text-brass-400/80 truncate">
+              {formatRio(time, { weekday: 'long', day: '2-digit', month: 'short' })}
             </div>
-          ) : (
-            <div className="alfredo-card p-4 flex items-center gap-4 shrink-0 min-w-[200px]">
-              <WeatherIconByCode code={weatherCode} size="md" />
-              <div className="flex flex-col gap-1">
-                <span className="text-[12px] font-semibold uppercase tracking-[0.2em] text-[color:var(--text-tertiary)]">
-                  {greeting}
-                </span>
-                <span className="text-[color:var(--text-secondary)] text-[13px]">Carregando...</span>
+            <div className="mt-1 flex items-baseline gap-1.5">
+              <h1
+                className="text-4xl md:text-5xl font-semibold leading-none tracking-tight text-[color:var(--text-primary)]"
+                style={{ fontVariantNumeric: 'tabular-nums' }}
+              >
+                {formatRio(time, { hour: '2-digit', minute: '2-digit' })}
+              </h1>
+              <span className="font-mono text-base md:text-xl text-[color:var(--text-tertiary)] opacity-60">
+                {formatRio(time, { second: '2-digit' })}
+              </span>
+            </div>
+          </div>
+
+          {weather && (
+            <div className="flex items-center gap-2.5 md:gap-3.5 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-3 py-2 md:px-4 md:py-2.5 shrink-0">
+              <WeatherIconByCode code={weatherCode} size="sm" />
+              <div className="text-right">
+                <div className="text-[10px] font-medium uppercase tracking-[0.16em] text-[color:var(--text-tertiary)] hidden sm:block">
+                  {getGreeting(time)}
+                </div>
+                <div className="flex items-baseline justify-end gap-1.5">
+                  <span className="text-xl md:text-2xl font-semibold text-[color:var(--text-primary)] leading-none">
+                    {Math.round(weather.temperature)}°
+                  </span>
+                  <span className="text-[11px] text-[color:var(--text-secondary)] truncate max-w-[72px] md:max-w-none">
+                    {weather.description}
+                  </span>
+                </div>
+                {(weather.temp_max !== undefined || weather.temp_min !== undefined) && (
+                  <div className="mt-0.5 flex items-center justify-end gap-1.5 text-[10px] font-mono text-[color:var(--text-tertiary)]">
+                    <span className="text-rose-300/80">↑{Math.round(weather.temp_max ?? weather.temperature)}°</span>
+                    <span className="text-sky-300/80">↓{Math.round(weather.temp_min ?? weather.temperature)}°</span>
+                  </div>
+                )}
               </div>
             </div>
           )}
         </div>
-      </motion.div>
 
-      {/* ═══════ COMMAND BAR ═══════ */}
-      <motion.div
-        custom={1}
-        variants={sectionVariants}
-        initial="hidden"
-        animate="visible"
-        className="relative"
-      >
-        <form onSubmit={handleCommandSubmit} className="relative">
-          <div className="relative flex items-center gap-3 rounded-2xl border border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] px-4 py-3 transition-all duration-200 focus-within:border-brass-500/40 focus-within:shadow-[0_0_0_1px_rgba(212,162,78,0.2),0_0_24px_rgba(212,162,78,0.08)] shadow-[0_4px_16px_rgba(0,0,0,0.2)]">
-            <Sparkles className="h-5 w-5 shrink-0 text-brass-400/60" />
+        <form onSubmit={handleCommandSubmit} className="mt-4">
+          <div className="flex items-center gap-2.5 rounded-xl border border-white/[0.08] bg-black/30 px-3.5 py-2.5 transition-all focus-within:border-brass-400/50 focus-within:bg-black/45">
+            <Sparkles className="h-4 w-4 shrink-0 text-brass-400/75" />
             <input
               type="text"
               value={commandText}
               onChange={(e) => setCommandText(e.target.value)}
               disabled={isSending}
-              placeholder="Comande o Alfredo — luzes, música, rotinas..."
-              className="flex-1 bg-transparent text-[15px] text-[color:var(--text-primary)] placeholder:text-[color:var(--text-tertiary)] outline-none"
+              placeholder="Comande o Alfredo — luzes, ventilador, listas..."
+              className="flex-1 bg-transparent text-[14px] text-[color:var(--text-primary)] placeholder:text-[color:var(--text-tertiary)] outline-none min-w-0"
               aria-label="Comando para o Alfredo"
             />
             {commandText.trim() && (
               <button
                 type="submit"
                 disabled={isSending}
-                className="alfredo-pill border-brass-500/25 bg-brass-500/15 text-brass-300 hover:bg-brass-500/25 transition-all disabled:opacity-50 shrink-0"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-brass-500/20 border border-brass-400/30 px-3 py-1.5 text-xs font-medium text-brass-300 hover:bg-brass-500/30 transition shrink-0"
               >
-                {isSending ? (
-                  <span className="inline-block w-4 h-4 rounded-full border-2 border-brass-400/30 border-t-brass-300 animate-spin" />
-                ) : (
-                  'Enviar'
-                )}
+                {isSending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                <span className="hidden sm:inline">Enviar</span>
               </button>
             )}
           </div>
-          {commandError && (
-            <p className="mt-2 px-4 text-[12px] text-rose-400 flex items-center gap-2">
-              <span className="w-1 h-1 rounded-full bg-rose-400" />
-              {commandError}
-            </p>
-          )}
+          {commandError && <p className="mt-1.5 px-1 text-xs text-rose-400">{commandError}</p>}
         </form>
-      </motion.div>
 
-      {/* ═══════ SPOTIFY ═══════ */}
-      <motion.div custom={2} variants={sectionVariants} initial="hidden" animate="visible">
-        <SpotifyCard />
-      </motion.div>
+        {timers.length > 0 && (
+          <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {timers.slice(0, 2).map((t) => (
+              <TimerPill key={t.id} timer={t} onDelete={setConfirmDeleteTimer} />
+            ))}
+          </div>
+        )}
+      </section>
 
-      {/* ═══════ KPI CARDS ═══════ */}
-      <motion.div
-        custom={3}
-        variants={sectionVariants}
-        initial="hidden"
-        animate="visible"
-        className="flex overflow-x-auto snap-x hide-scrollbar gap-3 md:grid md:grid-cols-4 md:gap-4 -mx-4 px-4 md:mx-0 md:px-0 pb-1 md:pb-0"
-      >
-        {kpis.map((kpi) => (
-          <MetricCard
-            key={kpi.label}
-            icon={kpi.icon}
-            label={kpi.label}
-            value={kpi.value}
-            detail={kpi.detail}
-            tone={kpi.tone}
-            sparkline={kpi.label === 'IA' ? [0.35, 0.42, 0.38, 0.55, 0.62, 0.8] : [0.24, 0.28, 0.4, 0.52, 0.48, 0.66]}
-            className="min-w-[160px] snap-start shrink-0 md:min-w-0"
-          />
-        ))}
-      </motion.div>
+      {/* 2. QUICK ROOM LIGHTS */}
+      {quickRooms.length > 0 && (
+        <section>
+          <div className="mb-2 flex items-center justify-between px-0.5">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[color:var(--text-tertiary)]">
+              Acesso Rápido • Luzes
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            {quickRooms.map((room) => {
+              const isBusy = togglingRoom === room.id;
+              const isUnavailable = room.state === 'unavailable';
+              const isOn = room.state === 'on';
+              return (
+                <button
+                  key={room.id}
+                  onClick={() => handleQuickLight(room)}
+                  disabled={isBusy || isUnavailable}
+                  className={cn(
+                    'group flex items-center gap-3 rounded-2xl border p-3.5 text-left transition-all active:scale-[0.98]',
+                    isOn
+                      ? 'border-brass-400/40 bg-brass-500/15 shadow-[0_0_20px_rgba(201,162,75,0.12)]'
+                      : 'border-white/[0.07] bg-[color:var(--bg-surface)] hover:border-brass-400/25 hover:bg-white/[0.04]',
+                    isUnavailable && 'opacity-45 cursor-not-allowed'
+                  )}
+                >
+                  <div
+                    className={cn(
+                      'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition-colors',
+                      isOn
+                        ? 'border-brass-400/40 bg-brass-400/20 text-brass-300'
+                        : 'border-white/[0.07] bg-white/[0.04] text-brass-400/80 group-hover:text-brass-300'
+                    )}
+                  >
+                    {isBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Lightbulb className="h-4 w-4" />}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="truncate text-[13px] font-semibold text-[color:var(--text-primary)]">
+                      {shortRoomLabel(room.name)}
+                    </div>
+                    <div className="text-[11px] text-[color:var(--text-tertiary)]">
+                      {isUnavailable ? 'Offline' : isOn ? 'Acesa' : 'Toque p/ alternar'}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
-      {/* ═══════ TWO-COLUMN SECTION ═══════ */}
-      <motion.div
-        custom={4}
-        variants={sectionVariants}
-        initial="hidden"
-        animate="visible"
-        className="grid gap-5 xl:grid-cols-[1.45fr_0.95fr] min-w-0"
-      >
-        {/* --- Recent conversations --- */}
-        <section className="alfredo-card flex min-h-0 min-w-0 flex-col p-5 md:p-6">
-          <SectionHeading
-            eyebrow="Atividade"
-            title="Conversas recentes"
-            action={
-              <button
-                onClick={() => setIsHistoryModalOpen(true)}
-                className="alfredo-pill border-white/10 bg-white/[0.03] text-[color:var(--text-secondary)] hover:bg-white/[0.06] hover:text-[color:var(--text-primary)] transition-colors shrink-0"
-              >
-                Ver histórico
-              </button>
-            }
-          />
+      {/* 3. COMPACT METRIC STRIP */}
+      <section className="grid grid-cols-3 gap-2.5 md:gap-4">
+        <div className="alfredo-card flex items-center gap-2.5 md:gap-3.5 p-3 md:p-4">
+          <div className="flex h-8 w-8 md:h-10 md:w-10 shrink-0 items-center justify-center rounded-xl border border-sky-400/20 bg-sky-400/10 text-sky-300">
+            <MessageSquare className="h-4 w-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[color:var(--text-tertiary)] truncate">
+              Conversas
+            </div>
+            <div className="text-lg md:text-2xl font-semibold text-[color:var(--text-primary)] leading-tight tabular-nums">
+              {stats?.interactions ?? '—'}
+            </div>
+          </div>
+        </div>
 
-          <div className="mt-5 flex min-h-0 flex-col gap-2 overflow-y-auto pr-0.5">
-            {recentActivities.length === 0 ? (
+        <div className="alfredo-card flex items-center gap-2.5 md:gap-3.5 p-3 md:p-4">
+          <div className="flex h-8 w-8 md:h-10 md:w-10 shrink-0 items-center justify-center rounded-xl border border-brass-400/20 bg-brass-400/10 text-brass-300">
+            <Clock className="h-4 w-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[color:var(--text-tertiary)] truncate">
+              Timers
+            </div>
+            <div className="text-lg md:text-2xl font-semibold text-[color:var(--text-primary)] leading-tight tabular-nums">
+              {stats?.active_timers ?? 0}
+            </div>
+          </div>
+        </div>
+
+        <div className="alfredo-card flex items-center gap-2.5 md:gap-3.5 p-3 md:p-4">
+          <div className="flex h-8 w-8 md:h-10 md:w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-400/20 bg-emerald-400/10 text-emerald-300">
+            <Zap className="h-4 w-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[color:var(--text-tertiary)] truncate">
+              Resposta
+            </div>
+            <div className="text-lg md:text-2xl font-semibold text-[color:var(--text-primary)] leading-tight tabular-nums">
+              {avgLatency}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <SpotifyCard />
+
+      {/* 4. MAIN TWO-COLUMN GRID */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 md:gap-5">
+        <div className="lg:col-span-7 alfredo-card p-4 md:p-5 flex flex-col">
+          <div className="mb-3.5 flex items-center justify-between gap-2">
+            <div>
+              <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-brass-400/75">
+                Atividade
+              </div>
+              <h2 className="text-base md:text-lg font-semibold text-[color:var(--text-primary)]">
+                Conversas recentes
+              </h2>
+            </div>
+            <button
+              onClick={() => setIsHistoryModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-[11px] font-medium text-[color:var(--text-secondary)] hover:border-brass-400/30 hover:text-brass-300 transition"
+            >
+              <History className="h-3.5 w-3.5" />
+              Histórico
+            </button>
+          </div>
+
+          <div className="space-y-2">
+            {history.length === 0 ? (
               <EmptyState
-                icon={Activity}
-                tone="info"
-                title="Ainda não há conversas registradas"
-                description="Assim que a casa começar a falar com o Alfredo, eu trago as interações mais úteis primeiro."
-                className="py-12"
+                icon={MessageSquare}
+                title="Sem conversas recentes"
+                description="Seus comandos por voz, dashboard ou WhatsApp aparecem aqui."
               />
             ) : (
-              recentActivities.map((item, index) => {
-                const isLatest = index === 0;
-                const rioTime = formatRio(new Date(item.timestamp), { hour: '2-digit', minute: '2-digit' });
+              history.slice(0, 6).map((item) => {
+                const roomLabel = humanizeRoom(item.room_id);
+                const srcLabel = humanizeDevice(item.device_id);
+                const timeStr = item.timestamp ? formatRio(new Date(item.timestamp), { hour: '2-digit', minute: '2-digit' }) : '';
                 return (
-                  <div key={item.id} className="rounded-2xl border border-white/5 bg-white/[0.02] p-4 transition-colors hover:bg-white/[0.04]">
-                    <div className="flex items-start justify-between gap-3 text-[10px] font-semibold uppercase tracking-[0.18em] text-[color:var(--text-tertiary)]">
-                      <div className="truncate min-w-0 flex-1">{item.room_id} • {item.device_id}</div>
-                      <div className="flex flex-col items-end gap-1 text-right shrink-0">
-                        <span>{rioTime}</span>
-                        {(item.latency_ms || (isLatest ? lastCommandLatencyMs : null)) ? (
-                          <span className="rounded-full border border-white/5 bg-black/30 px-2 py-0.5 text-[9px] tracking-[0.16em] text-[color:var(--text-secondary)]">
-                            Latência {item.latency_ms || lastCommandLatencyMs} ms
+                  <div
+                    key={item.id}
+                    className="rounded-xl border border-white/[0.05] bg-black/20 px-3.5 py-2.5 transition-colors hover:border-white/[0.1]"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-[color:var(--text-tertiary)]">
+                      <span className="truncate font-medium">
+                        {roomLabel}
+                        {srcLabel ? ` · ${srcLabel}` : ''}
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0 font-mono text-[10px]">
+                        {item.latency_ms ? (
+                          <span className="rounded-md bg-white/[0.04] px-1.5 py-0.5 text-brass-300/80">
+                            {Math.round(item.latency_ms)}ms
                           </span>
                         ) : null}
+                        <span>{timeStr}</span>
                       </div>
                     </div>
-                    <div className="mt-3 flex gap-3">
-                      <StatusPulse label="" tone={alfredoState === 'error' ? 'danger' : 'brass'} className="mt-0.5 w-2.5 h-2.5 shrink-0 [&>span]:hidden" />
-                      <div className="min-w-0 flex-1">
-                        <p className="line-clamp-2 text-[14px] font-medium text-[color:var(--text-primary)]">{item.input_text}</p>
-                        <p className="mt-2 rounded-xl border border-white/5 bg-black/20 px-3 py-2 text-[13px] leading-relaxed text-[color:var(--text-secondary)]">
-                          {item.output_text || 'Processando resposta...'}
-                        </p>
-                      </div>
-                    </div>
+                    <p className="mt-1 text-[13.5px] font-medium text-[color:var(--text-primary)] leading-snug">
+                      {item.input_text}
+                    </p>
+                    {item.output_text && (
+                      <p className="mt-1 text-[12.5px] text-[color:var(--text-secondary)]/85 leading-snug line-clamp-2">
+                        {item.output_text}
+                      </p>
+                    )}
                   </div>
                 );
               })
             )}
           </div>
-        </section>
+        </div>
 
-        {/* --- Widgets: Compras / Tarefas / Lembretes --- */}
-        <section className="alfredo-card flex min-h-0 flex-col p-5 md:p-6">
-          <SectionHeading
-            title="Compras, tarefas e lembretes"
-          />
+        <div className="lg:col-span-5 alfredo-card p-4 md:p-5 flex flex-col">
+          <div className="mb-3.5">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-brass-400/75">
+              Organização
+            </div>
+            <h2 className="text-base md:text-lg font-semibold text-[color:var(--text-primary)]">
+              Compras, tarefas e lembretes
+            </h2>
+          </div>
 
-          <div className="mt-5 grid grid-cols-3 gap-2 rounded-2xl border border-white/5 bg-white/[0.02] p-2">
-            {([
-              { key: 'compras', label: 'Compras', icon: ShoppingCart },
-              { key: 'tarefas', label: 'Tarefas', icon: CheckSquare },
-              { key: 'lembretes', label: 'Lembretes', icon: Bell },
-            ] as const).map((item) => {
-              const Icon = item.icon;
-              const isActive = activeWidget === item.key;
+          <div className="mb-4 grid grid-cols-3 gap-1 rounded-xl border border-white/[0.06] bg-black/30 p-1">
+            {(
+              [
+                { key: 'compras', label: 'Compras', icon: ShoppingCart, count: lists.compras.length },
+                { key: 'tarefas', label: 'Tarefas', icon: CheckSquare, count: lists.tarefas.length },
+                { key: 'lembretes', label: 'Timers', icon: Bell, count: timers.length },
+              ] as const
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const active = activeWidget === tab.key;
               return (
                 <button
-                  key={item.key}
-                  onClick={() => setActiveWidget(item.key)}
+                  key={tab.key}
+                  onClick={() => setActiveWidget(tab.key)}
                   className={cn(
-                    'flex items-center justify-center gap-2 rounded-xl px-3 py-2 text-[12px] font-semibold transition-colors',
-                    isActive
-                      ? 'bg-brass-500/15 text-brass-300 shadow-[0_0_20px_rgba(212,162,78,0.12)]'
-                      : 'text-[color:var(--text-secondary)] hover:bg-white/[0.04]'
+                    'flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition-all',
+                    active
+                      ? 'bg-brass-500/20 text-brass-300 border border-brass-400/25 shadow-sm'
+                      : 'text-[color:var(--text-tertiary)] hover:text-[color:var(--text-secondary)]'
                   )}
                 >
-                  <Icon className="h-4 w-4" />
-                  {item.label}
-                  <span className="rounded-full bg-black/25 px-2 py-0.5 text-[11px] font-semibold">{widgetCounts[item.key]}</span>
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{tab.label}</span>
+                  <span className={cn('rounded-full px-1.5 py-0.2 text-[10px] font-mono', active ? 'bg-brass-400/20 text-brass-200' : 'bg-white/5')}>
+                    {tab.count}
+                  </span>
                 </button>
               );
             })}
           </div>
 
-          <div className="mt-5 min-h-0 flex-1 overflow-y-auto pr-1">
+          <div className="flex-1 space-y-3">
             {activeWidget === 'compras' && (
-              <div className="flex min-h-[220px] flex-col gap-2">
-                {lists.compras.length === 0 ? (
-                  <EmptyState
-                    icon={ShoppingCart}
-                    tone="brass"
-                    title="Nenhuma compra cadastrada"
-                    description="Adicione itens quando quiser. O painel vai manter espaço com intenção, não com vazio."
-                    className="flex-1"
-                  />
-                ) : (
-                  (() => {
-                    const groupedCompras = lists.compras.reduce((acc, item) => {
-                      const match = item.content.match(/^\[(.*?)\] (.*)$/);
-                      const listName = match ? match[1] : 'Geral';
-                      const itemName = match ? match[2] : item.content;
-                      if (!acc[listName]) acc[listName] = [];
-                      acc[listName].push({ ...item, parsedContent: itemName });
-                      return acc;
-                    }, {} as Record<string, any[]>);
-
-                    return Object.entries(groupedCompras).map(([listName, items]) => (
-                      <div key={listName} className="mb-3 last:mb-0 flex flex-col gap-2">
-                        <div className="flex items-center gap-2 pl-2">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-brass-500/70">{listName}</span>
-                          <div className="h-px flex-1 bg-gradient-to-r from-brass-500/20 to-transparent" />
+              lists.compras.length === 0 ? (
+                <EmptyState icon={ShoppingCart} title="Lista vazia" description="Peça ao Alfredo para adicionar itens à lista de compras." />
+              ) : (
+                Object.entries(groupedCompras).map(([group, items]) => (
+                  <div key={group} className="space-y-1.5">
+                    <div className="px-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-brass-400/75">
+                      {group}
+                    </div>
+                    <div className="space-y-1.5">
+                      {items.map((item) => (
+                        <div
+                          key={item.id}
+                          className="flex items-center gap-2.5 rounded-xl border border-white/[0.05] bg-black/20 px-3 py-2 text-[13px] text-[color:var(--text-primary)]"
+                        >
+                          <span className="h-1.5 w-1.5 rounded-full bg-brass-400 shrink-0" />
+                          <span className="truncate">{item.item}</span>
                         </div>
-                        {items.map((item) => (
-                          <div key={item.id} className="flex items-center gap-3 rounded-2xl border border-white/5 bg-white/[0.02] px-4 py-3">
-                            <div className="h-1.5 w-1.5 rounded-full bg-brass-400" />
-                            <span className="truncate text-[14px] text-[color:var(--text-primary)]">{item.parsedContent}</span>
-                          </div>
-                        ))}
-                      </div>
-                    ));
-                  })()
-                )}
-              </div>
+                      ))}
+                    </div>
+                  </div>
+                ))
+              )
             )}
 
             {activeWidget === 'tarefas' && (
-              <div className="flex min-h-[220px] flex-col gap-2">
-                {lists.tarefas.length === 0 ? (
-                  <EmptyState
-                    icon={CheckSquare}
-                    tone="info"
-                    title="Nenhuma tarefa pendente"
-                    description="Quando surgir uma tarefa, ela ocupa o espaço certo e não quebra a composição."
-                    className="flex-1"
-                  />
-                ) : (
-                  lists.tarefas.map((item) => (
-                    <div key={item.id} className="flex items-center gap-3 rounded-2xl border border-white/5 bg-white/[0.02] px-4 py-3">
-                      <div className="h-2 w-2 rounded-full bg-blue-400" />
-                      <span className="truncate text-[14px] text-[color:var(--text-primary)]">{item.content}</span>
+              lists.tarefas.length === 0 ? (
+                <EmptyState icon={CheckSquare} title="Nenhuma tarefa pendente" description="Tudo em dia por aqui." />
+              ) : (
+                <div className="space-y-1.5">
+                  {lists.tarefas.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center gap-2.5 rounded-xl border border-white/[0.05] bg-black/20 px-3 py-2 text-[13px] text-[color:var(--text-primary)]"
+                    >
+                      <CheckSquare className="h-3.5 w-3.5 text-brass-400/70 shrink-0" />
+                      <span className="truncate">{item.item}</span>
                     </div>
-                  ))
-                )}
-              </div>
+                  ))}
+                </div>
+              )
             )}
 
             {activeWidget === 'lembretes' && (
-              <div className="flex min-h-[220px] flex-col gap-2">
-                {timers.length === 0 ? (
-                  <EmptyState
-                    icon={TimerReset}
-                    tone="warning"
-                    title="Nenhum lembrete ativo"
-                    description="Timers e alarmes aparecem aqui com peso visual mais claro quando estão ativos."
-                    className="flex-1"
-                  />
-                ) : (
-                  timers.map((timer) => {
-                    const timeStr = new Date(timer.expires_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-                    return (
-                      <button
-                        key={timer.id}
-                        onClick={() => deleteTimer(timer.id)}
-                        className="flex items-center justify-between gap-3 rounded-2xl border border-white/5 bg-white/[0.02] px-4 py-3 text-left transition-colors hover:bg-white/[0.04]"
-                      >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <div className="h-2 w-2 rounded-full bg-brass-400" />
-                          <span className="font-mono text-[14px] font-semibold text-brass-300">{timeStr}</span>
-                          <span className="truncate text-[14px] text-[color:var(--text-primary)]">{timer.message || 'Timer ativo'}</span>
-                        </div>
-                        <AlarmClock className="h-4 w-4 shrink-0 text-[color:var(--text-tertiary)]" />
-                      </button>
-                    );
-                  })
-                )}
-              </div>
+              timers.length === 0 ? (
+                <EmptyState icon={Bell} title="Sem timers ativos" description="Alarmes e timers em andamento aparecem aqui." />
+              ) : (
+                <div className="space-y-2">
+                  {timers.map((t) => (
+                    <TimerPill key={t.id} timer={t} onDelete={setConfirmDeleteTimer} />
+                  ))}
+                </div>
+              )
             )}
           </div>
-        </section>
-      </motion.div>
+        </div>
+      </section>
 
-      {/* ═══════ HISTORY MODAL ═══════ */}
       <Modal open={isHistoryModalOpen} onClose={() => setIsHistoryModalOpen(false)} title="Histórico de Conversas" maxWidth="max-w-2xl">
-        <p className="mb-4 text-sm text-[color:var(--text-secondary)]">Últimas interações registradas no sistema.</p>
-        <div className="space-y-4">
-          {history.length === 0 ? (
-            <EmptyState
-              icon={Activity}
-              tone="info"
-              title="Nenhum histórico encontrado"
-              description="As conversas recentes aparecerão aqui."
-            />
-          ) : (
-            history.map((item) => {
-              const rioTime = formatRio(new Date(item.timestamp), { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
-              return (
-                <div key={item.id} className="rounded-2xl border border-white/5 bg-white/[0.02] p-4">
-                  <div className="flex items-start justify-between gap-3 text-[10px] font-semibold uppercase tracking-[0.18em] text-[color:var(--text-tertiary)]">
-                    <span className="truncate">{item.room_id} • {item.device_id}</span>
-                    <div className="flex flex-col items-end gap-1 text-right">
-                      <span>{rioTime}</span>
-                      {item.latency_ms ? (
-                        <span className="rounded-full border border-white/5 bg-black/30 px-2 py-0.5 text-[9px] tracking-[0.16em] text-[color:var(--text-secondary)]">
-                          Latência {item.latency_ms} ms
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
-                  <div className="mt-3 flex gap-3">
-                    <div className="mt-0.5 h-2.5 w-2.5 shrink-0 rounded-full bg-brass-400 shadow-[0_0_12px_rgba(212,162,78,0.25)]" />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[14px] font-medium text-[color:var(--text-primary)]">{item.input_text}</p>
-                      <p className="mt-2 rounded-xl border border-white/5 bg-black/20 px-3 py-2 text-[13px] leading-relaxed text-[color:var(--text-secondary)]">
-                        {item.output_text || 'Processando resposta...'}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              );
-            })
-          )}
+        <div className="max-h-[65vh] space-y-2 overflow-y-auto pr-1">
+          {history.map((item) => (
+            <div key={item.id} className="rounded-xl border border-white/[0.06] bg-black/25 p-3">
+              <div className="flex items-center justify-between text-[11px] text-[color:var(--text-tertiary)]">
+                <span>{humanizeRoom(item.room_id)} · {humanizeDevice(item.device_id)}</span>
+                <span className="font-mono">{item.timestamp ? formatRio(new Date(item.timestamp), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''}</span>
+              </div>
+              <p className="mt-1 text-sm font-medium text-[color:var(--text-primary)]">{item.input_text}</p>
+              {item.output_text && <p className="mt-1 text-xs text-[color:var(--text-secondary)]">{item.output_text}</p>}
+            </div>
+          ))}
         </div>
       </Modal>
 
-      {/* ═══════ CONFIRM DELETE TIMER MODAL ═══════ */}
-      <Modal
-        open={confirmDeleteTimer !== null}
-        onClose={() => setConfirmDeleteTimer(null)}
-        title="Cancelar timer"
-        maxWidth="max-w-sm"
-      >
-        {confirmDeleteTimer && (
-          <div className="flex flex-col gap-5">
-            <p className="text-[14px] leading-relaxed text-[color:var(--text-secondary)]">
-              Deseja cancelar o{' '}
-              <span className="font-semibold text-[color:var(--text-primary)]">
-                {confirmDeleteTimer.timer_type === 'alarm' || confirmDeleteTimer.message?.toLowerCase().includes('despertar')
-                  ? 'despertador'
-                  : 'timer'}
-              </span>
-              {confirmDeleteTimer.message ? ` "${confirmDeleteTimer.message}"` : ''}?
-              Esta ação não pode ser desfeita.
-            </p>
-            <div className="flex items-center justify-end gap-3">
-              <button
-                onClick={() => setConfirmDeleteTimer(null)}
-                className="alfredo-pill border-white/10 bg-white/[0.03] text-[color:var(--text-secondary)] hover:bg-white/[0.06] hover:text-[color:var(--text-primary)] transition-colors"
-              >
-                Manter
-              </button>
-              <button
-                onClick={() => deleteTimer(confirmDeleteTimer.id)}
-                className="alfredo-pill border-rose-500/30 bg-rose-500/15 text-rose-400 hover:bg-rose-500/25 transition-colors"
-              >
-                Cancelar timer
-              </button>
-            </div>
+      <Modal open={!!confirmDeleteTimer} onClose={() => setConfirmDeleteTimer(null)} title="Remover timer?" maxWidth="max-w-sm">
+        <div className="space-y-4">
+          <p className="text-sm text-[color:var(--text-secondary)]">
+            Deseja cancelar <strong className="text-white">{confirmDeleteTimer?.message || 'este timer'}</strong>?
+          </p>
+          <div className="flex justify-end gap-2">
+            <button onClick={() => setConfirmDeleteTimer(null)} className="rounded-xl border border-white/10 px-4 py-2 text-xs text-zinc-300 hover:bg-white/5">
+              Cancelar
+            </button>
+            <button
+              onClick={() => confirmDeleteTimer && deleteTimer(confirmDeleteTimer.id)}
+              className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-medium text-white hover:bg-rose-500"
+            >
+              Remover
+            </button>
           </div>
-        )}
+        </div>
       </Modal>
     </div>
   );

@@ -8,6 +8,7 @@ import { IntelligenceTab } from './components/tabs/IntelligenceTab';
 import { RoutinesTab } from './components/tabs/RoutinesTab';
 import { DreamsTab } from './components/tabs/DreamsTab';
 import { SettingsTab } from './components/tabs/SettingsTab';
+import { ResidentsTab } from './components/tabs/ResidentsTab';
 import { IntegrationsTab } from './components/tabs/IntegrationsTab';
 import { DevicesTab } from './components/tabs/DevicesTab';
 import { CalendarTab } from './components/tabs/CalendarTab';
@@ -67,6 +68,7 @@ export default function App() {
       case 'calendario': return { title: 'Calendário', sub: 'Compromissos, eventos e lembretes da agenda.' };
       case 'clima': return { title: 'Clima', sub: 'Condições atuais e previsão do tempo para sua região.' };
       case 'biblioteca': return { title: 'Biblioteca', sub: 'Livros e leitura interativa' };
+      case 'moradores': return { title: 'Moradores & WhatsApp', sub: 'Instância exclusiva do Alfredo e permissões por morador.' };
       case 'configuracoes': return { title: 'Configurações', sub: 'Ajuste parâmetros globais, endereços e chaves.' };
     }
   };
@@ -85,6 +87,7 @@ export default function App() {
       case 'calendario': return <CalendarTab />;
       case 'clima': return <WeatherTab />;
       case 'biblioteca': return <LibraryTab />;
+      case 'moradores': return <ResidentsTab />;
       case 'configuracoes': return <SettingsTab />;
     }
   };
