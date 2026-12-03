@@ -155,7 +155,7 @@ class AudioConfig:
 
 CFG = AudioConfig()
 
-WAKE_WORD_DEFAULT = "alexa"
+WAKE_WORD_DEFAULT = "alfredo"
 WAKE_VARIANTS_DEFAULT = ["alfredo", "alfre", "fredo", "al fredo", "alfred", "alexa", "é alexa"]
 
 # --------------------------------------------------------------------------
@@ -1171,13 +1171,13 @@ def _audio_processing_worker() -> None:
                                     if not s.tv_was_muted:
                                         s.tv_was_muted = True
                                         s.tv_volume_lowered_at = time.time()
-                                        log.info("🔊 OWW score %.2f — re-trigger, abaixando volume TV", score)
+                                        log.info("🔊 OWW [%s] score %.2f — re-trigger, abaixando volume TV", mdl_name, score)
                                         threading.Thread(
                                             target=_tv_volume_down,
                                             daemon=True,
                                         ).start()
                                 else:
-                                    log.info("🔊 OWW score %.2f — iniciando gravação", score)
+                                    log.info("🔊 OWW [%s] score %.2f — iniciando gravação", mdl_name, score)
                                     _stop_current_music()
                                     _stop_playback(force=True)  # Interrompe TTS se estiver tocando
                                     s.tv_was_muted = True
@@ -1997,13 +1997,35 @@ def _load_openwakeword() -> None:
         return
     log.info("🧠 Carregando OpenWakeWord (gatilho principal)...")
     try:
-        paths = openwakeword.get_pretrained_model_paths()
-        alexa_path = next((p for p in paths if "alexa" in p), None)
-        if alexa_path:
-            STATE.oww_model = OWWModel(wakeword_model_paths=[alexa_path])
-            log.info("🟢 OpenWakeWord carregado!")
+        custom_model_path = os.getenv(
+            "ALFREDO_OWW_MODEL_PATH",
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "alfredo.onnx"),
+        )
+        keep_alexa = os.getenv("ALFREDO_OWW_KEEP_ALEXA", "0").strip().lower() in ("1", "true", "yes")
+        model_paths: list[str] = []
+
+        if os.path.exists(custom_model_path):
+            model_paths.append(custom_model_path)
+            log.info("🎩 Modelo customizado PT-BR encontrado: %s", custom_model_path)
         else:
-            log.warning("⚠️ Modelo alexa não encontrado.")
+            log.warning("⚠️ Modelo customizado não encontrado em %s — usando fallback 'alexa'.", custom_model_path)
+            keep_alexa = True
+
+        if keep_alexa:
+            pretrained = openwakeword.get_pretrained_model_paths()
+            alexa_path = next((p for p in pretrained if "alexa" in p), None)
+            if alexa_path:
+                model_paths.append(alexa_path)
+            else:
+                log.warning("⚠️ Modelo fallback 'alexa' não encontrado.")
+
+        if model_paths:
+            STATE.oww_model = OWWModel(wakeword_model_paths=model_paths)
+            loaded_names = [os.path.splitext(os.path.basename(p))[0] for p in model_paths]
+            log.info("🟢 OpenWakeWord carregado com modelos: %s", ", ".join(loaded_names))
+        else:
+            log.warning("⚠️ Nenhum modelo OpenWakeWord disponível.")
+            STATE.oww_model = None
     except Exception as e:
         log.error("⚠️ Falha ao carregar OpenWakeWord: %s", e)
         STATE.oww_model = None
@@ -2024,7 +2046,7 @@ def main() -> None:
         log.info("   A detecção de fala será feita por energia (VAD + noise threshold).")
     else:
         STATE.vad_only_mode = False
-        log.info("🎤 Modo VAD passivo desativado — apenas OpenWakeWord ('alexa') ativa gravação.")
+        log.info("🎤 Modo VAD passivo desativado — apenas OpenWakeWord ('alfredo') ativa gravação.")
         log.info("   Sessões interativas (mãos-livres) continuam funcionando normalmente.")
 
     # Agressividade baixa (1) — mais sensível a voz distante. Ainda
