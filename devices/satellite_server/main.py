@@ -783,6 +783,8 @@ class SatelliteState:
         self.alarm_process: Optional[subprocess.Popen] = None
         self.audio_stream: Optional[sd.InputStream] = None
         self.oww_model: Optional[OWWModel] = None
+        self.oww_lock = threading.Lock()
+        self.oww_mode: str = WAKE_WORD_DEFAULT
         self.vad: Optional[webrtcvad.Vad] = None
         self.vosk_model = None
         self.vosk_rec = None
@@ -913,10 +915,14 @@ def register_device() -> bool:
                 settings_res = requests.get(f"{CFG.server_url}/api/dashboard/settings", timeout=3)
                 if settings_res.status_code == 200:
                     settings_data = settings_res.json()
-                    if "assistant_name" in settings_data:
-                        STATE.wake_word = settings_data["assistant_name"].lower()
-                        STATE.wake_variants = [STATE.wake_word]
-                        log.info("📡 Wake Word sincronizado com o servidor: %s", STATE.wake_word.upper())
+                    synced_mode = str(settings_data.get("oww_wake_word", "alfredo")).strip().lower()
+                    if synced_mode not in ("alfredo", "alexa", "both"):
+                        synced_mode = "alfredo"
+                    STATE.wake_word = "alfredo / alexa" if synced_mode == "both" else synced_mode
+                    STATE.wake_variants = ["alfredo", "alexa"] if synced_mode == "both" else [synced_mode]
+                    log.info("📡 Wake Word sincronizado com o servidor: %s", STATE.wake_word.upper())
+                    if synced_mode != STATE.oww_mode:
+                        _load_openwakeword(synced_mode)
             except Exception as e:
                 log.warning("Aviso: não foi possível sincronizar o Wake Word: %s", e)
             return True
@@ -1152,43 +1158,47 @@ def _audio_processing_worker() -> None:
                 s.set_playing(False)
 
             # ── OpenWakeWord (gatilho principal) ────────────────────────────────
-            if s.oww_model:
-                # Durante playback OU cooldown pós-playback, reseta o OWW para
-                # não detectar a própria wake word do áudio que acabou de tocar
-                # (eco/reverberação da sala). O session_auto_record_until garante
-                # um cooldown extra de 8s mesmo após o playback_cooldown_until expirar.
-                if s.is_playing or time.time() < s.playback_cooldown_until or time.time() < s.session_auto_record_until:
-                    s.oww_model.reset()
-                else:
-                    prediction = s.oww_model.predict(cleaned)
-                    for mdl_name, score in prediction.items():
-                        if score >= cfg.oww_threshold:
-                            current_time = time.time()
-                            last_wake_time = getattr(s, 'last_wake_time', 0)
-                            if (current_time - last_wake_time) > MIN_MUTE_COOLDOWN:
-                                s.last_wake_time = current_time
-                                if s.is_recording:
-                                    if not s.tv_was_muted:
-                                        s.tv_was_muted = True
-                                        s.tv_volume_lowered_at = time.time()
-                                        log.info("🔊 OWW [%s] score %.2f — re-trigger, abaixando volume TV", mdl_name, score)
-                                        threading.Thread(
-                                            target=_tv_volume_down,
-                                            daemon=True,
-                                        ).start()
-                                else:
-                                    log.info("🔊 OWW [%s] score %.2f — iniciando gravação", mdl_name, score)
-                                    _stop_current_music()
-                                    _stop_playback(force=True)  # Interrompe TTS se estiver tocando
+            prediction = None
+            with s.oww_lock:
+                if s.oww_model:
+                    # Durante playback OU cooldown pós-playback, reseta o OWW para
+                    # não detectar a própria wake word do áudio que acabou de tocar
+                    # (eco/reverberação da sala). O session_auto_record_until garante
+                    # um cooldown extra de 8s mesmo após o playback_cooldown_until expirar.
+                    if s.is_playing or time.time() < s.playback_cooldown_until or time.time() < s.session_auto_record_until:
+                        s.oww_model.reset()
+                    else:
+                        prediction = s.oww_model.predict(cleaned)
+
+            if prediction:
+                for mdl_name, score in prediction.items():
+                    if score >= cfg.oww_threshold:
+                        current_time = time.time()
+                        last_wake_time = getattr(s, 'last_wake_time', 0)
+                        if (current_time - last_wake_time) > MIN_MUTE_COOLDOWN:
+                            s.last_wake_time = current_time
+                            if s.is_recording:
+                                if not s.tv_was_muted:
                                     s.tv_was_muted = True
                                     s.tv_volume_lowered_at = time.time()
-                                    s.vad_consecutive_triggers = 0
+                                    log.info("🔊 OWW [%s] score %.2f — re-trigger, abaixando volume TV", mdl_name, score)
                                     threading.Thread(
                                         target=_tv_volume_down,
                                         daemon=True,
                                     ).start()
-                                    _start_recording()
-                            break
+                            else:
+                                log.info("🔊 OWW [%s] score %.2f — iniciando gravação", mdl_name, score)
+                                _stop_current_music()
+                                _stop_playback(force=True)  # Interrompe TTS se estiver tocando
+                                s.tv_was_muted = True
+                                s.tv_volume_lowered_at = time.time()
+                                s.vad_consecutive_triggers = 0
+                                threading.Thread(
+                                    target=_tv_volume_down,
+                                    daemon=True,
+                                ).start()
+                                _start_recording()
+                        break
 
             # ── VAD-only: fala sustentada dispara gravação ─────────────────────
             if s.vad_only_mode and not s.is_recording:
@@ -1759,10 +1769,17 @@ def _on_weather_update(data: dict) -> None:
 @_ws_handler("update_wake_word")
 def _on_update_wake_word(data: dict) -> None:
     s = STATE
-    s.wake_word = data.get("wake_word", s.wake_word).lower()
-    s.wake_variants = [s.wake_word]
+    new_mode = str(data.get("wake_word", s.oww_mode)).strip().lower()
+    if new_mode not in ("alfredo", "alexa", "both"):
+        new_mode = "alfredo"
+    s.wake_word = "alfredo / alexa" if new_mode == "both" else new_mode
+    s.wake_variants = ["alfredo", "alexa"] if new_mode == "both" else [new_mode]
     log.info("🔥 [ATUALIZAÇÃO EM TEMPO REAL] Novo Wake Word: %s 🔥", s.wake_word.upper())
-    log.info("👉 Diga '%s' para me chamar!", s.wake_word.upper())
+    threading.Thread(
+        target=_load_openwakeword,
+        args=(new_mode,),
+        daemon=True,
+    ).start()
 
 
 @_ws_handler("play_audio")
@@ -1990,45 +2007,58 @@ def _load_vosk() -> None:
         log.error("⚠️ Falha ao carregar Vosk: %s", e)
 
 
-def _load_openwakeword() -> None:
+def _load_openwakeword(mode: Optional[str] = None) -> None:
     if openwakeword is None:
         log.warning("⚠️ OpenWakeWord não instalado (pip install openwakeword).")
-        STATE.oww_model = None
+        with STATE.oww_lock:
+            STATE.oww_model = None
         return
-    log.info("🧠 Carregando OpenWakeWord (gatilho principal)...")
+
+    target_mode = (mode or STATE.oww_mode or WAKE_WORD_DEFAULT).strip().lower()
+    if target_mode not in ("alfredo", "alexa", "both"):
+        target_mode = "alfredo"
+
+    log.info("🧠 Carregando OpenWakeWord (modo='%s')...", target_mode)
     try:
         custom_model_path = os.getenv(
             "ALFREDO_OWW_MODEL_PATH",
             os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "alfredo.onnx"),
         )
-        keep_alexa = os.getenv("ALFREDO_OWW_KEEP_ALEXA", "0").strip().lower() in ("1", "true", "yes")
         model_paths: list[str] = []
 
-        if os.path.exists(custom_model_path):
-            model_paths.append(custom_model_path)
-            log.info("🎩 Modelo customizado PT-BR encontrado: %s", custom_model_path)
-        else:
-            log.warning("⚠️ Modelo customizado não encontrado em %s — usando fallback 'alexa'.", custom_model_path)
-            keep_alexa = True
+        want_alfredo = target_mode in ("alfredo", "both")
+        want_alexa = target_mode in ("alexa", "both")
 
-        if keep_alexa:
+        if want_alfredo:
+            if os.path.exists(custom_model_path):
+                model_paths.append(custom_model_path)
+                log.info("🎩 Modelo customizado PT-BR selecionado: %s", custom_model_path)
+            else:
+                log.warning("⚠️ Modelo customizado não encontrado em %s — usando fallback 'alexa'.", custom_model_path)
+                want_alexa = True
+
+        if want_alexa:
             pretrained = openwakeword.get_pretrained_model_paths()
             alexa_path = next((p for p in pretrained if "alexa" in p), None)
             if alexa_path:
                 model_paths.append(alexa_path)
             else:
-                log.warning("⚠️ Modelo fallback 'alexa' não encontrado.")
+                log.warning("⚠️ Modelo 'alexa' não encontrado.")
 
         if model_paths:
-            STATE.oww_model = OWWModel(wakeword_model_paths=model_paths)
+            new_model = OWWModel(wakeword_model_paths=model_paths)
+            with STATE.oww_lock:
+                STATE.oww_model = new_model
+                STATE.oww_mode = target_mode
             loaded_names = [os.path.splitext(os.path.basename(p))[0] for p in model_paths]
             log.info("🟢 OpenWakeWord carregado com modelos: %s", ", ".join(loaded_names))
+            log.info("👉 Diga '%s' para me chamar!", STATE.wake_word.upper())
         else:
             log.warning("⚠️ Nenhum modelo OpenWakeWord disponível.")
-            STATE.oww_model = None
+            with STATE.oww_lock:
+                STATE.oww_model = None
     except Exception as e:
         log.error("⚠️ Falha ao carregar OpenWakeWord: %s", e)
-        STATE.oww_model = None
 
 
 def main() -> None:

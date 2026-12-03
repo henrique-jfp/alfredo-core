@@ -17,6 +17,7 @@ export function SettingsTab() {
   const { toast } = useToast();
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [isSaving, setIsSaving] = useState(false);
+  const [isSwitchingWake, setIsSwitchingWake] = useState(false);
 
   const [locations, setLocations] = useState<Location[]>([]);
   const [locationsLoading, setLocationsLoading] = useState(true);
@@ -62,6 +63,46 @@ export function SettingsTab() {
     }
   };
 
+  const WAKE_WORD_OPTIONS = [
+    {
+      id: 'alfredo',
+      label: 'Alfredo',
+      desc: 'Modelo PT-BR customizado',
+      badge: 'PT-BR',
+    },
+    {
+      id: 'alexa',
+      label: 'Alexa',
+      desc: 'Modelo padrão OpenWakeWord',
+      badge: 'Clássico',
+    },
+    {
+      id: 'both',
+      label: 'Ambos',
+      desc: 'Responde a Alfredo e Alexa',
+      badge: 'Teste',
+    },
+  ] as const;
+
+  const activeWakeWord = (settings.oww_wake_word || 'alfredo').toLowerCase();
+
+  const handleSelectWakeWord = async (mode: 'alfredo' | 'alexa' | 'both') => {
+    if (isSwitchingWake || activeWakeWord === mode) return;
+    const prevMode = activeWakeWord;
+    setSettings((prev) => ({ ...prev, oww_wake_word: mode }));
+    setIsSwitchingWake(true);
+    try {
+      await api.saveSettings({ ...settings, oww_wake_word: mode });
+      const label = mode === 'both' ? 'Alfredo + Alexa' : mode === 'alfredo' ? 'Alfredo' : 'Alexa';
+      toast('success', `Wake word: ${label}`, 'Satélite atualizado em tempo real sem precisar reiniciar.');
+    } catch (e) {
+      setSettings((prev) => ({ ...prev, oww_wake_word: prevMode }));
+      toast('error', 'Erro ao trocar wake word', e instanceof Error ? e.message : 'Tente novamente.');
+    } finally {
+      setIsSwitchingWake(false);
+    }
+  };
+
   const handleSaveNewLocation = async () => {
     if (!newLocName || !newLocLat || !newLocLng) return;
     const newLoc = { name: newLocName, latitude: newLocLat, longitude: newLocLng, icon: newLocIcon };
@@ -91,7 +132,7 @@ export function SettingsTab() {
       <SectionHeading
         eyebrow="Sistema"
         title="Configurações"
-        subtitle="A estrutura continua densa, mas agora com a mesma linguagem visual do resto do dashboard."
+        subtitle="Gerencie palavra de ativação, voz do assistente, APIs externas e endereços salvos."
         action={<StatusPulse label="Persistência ativa" tone="success" />}
       />
 
@@ -99,21 +140,71 @@ export function SettingsTab() {
         <div className="flex min-h-0 flex-col gap-5">
           <div className="alfredo-card p-4 md:p-5">
             <div className="flex items-center gap-4 border-b border-white/5 pb-4">
-              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-indigo-500/10 text-indigo-400">
+              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-brass-500/10 text-brass-400">
                 <Mic className="h-5 w-5" />
               </div>
               <div>
                 <h2 className="text-[18px] font-semibold text-[color:var(--text-primary)]">Assistente</h2>
-                <p className="text-[13px] text-[color:var(--text-secondary)]">Nome de ativação e voz</p>
+                <p className="text-[13px] text-[color:var(--text-secondary)]">Palavra de ativação (OpenWakeWord) e voz</p>
               </div>
             </div>
 
             <div className="mt-5 flex flex-col gap-4">
               <div>
-                <label className="alfredo-section-label">Nome (wake word)</label>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="alfredo-section-label">Palavra de ativação (OpenWakeWord)</label>
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-brass-400">
+                    {isSwitchingWake ? 'Aplicando...' : 'Troca instantânea'}
+                  </span>
+                </div>
+                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {WAKE_WORD_OPTIONS.map((opt) => {
+                    const selected = activeWakeWord === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={isSwitchingWake}
+                        onClick={() => handleSelectWakeWord(opt.id)}
+                        className={cn(
+                          'group relative flex flex-col items-start rounded-2xl border p-3.5 text-left transition-all',
+                          selected
+                            ? 'border-brass-500/60 bg-brass-500/12 shadow-[0_0_24px_-12px_rgba(212,163,89,0.55)]'
+                            : 'border-white/8 bg-white/[0.02] hover:border-white/15 hover:bg-white/[0.04]',
+                          isSwitchingWake && 'cursor-wait opacity-70'
+                        )}
+                      >
+                        <div className="flex w-full items-center justify-between gap-2">
+                          <span className={cn(
+                            'text-[14px] font-semibold',
+                            selected ? 'text-brass-300' : 'text-[color:var(--text-primary)]'
+                          )}>
+                            {opt.label}
+                          </span>
+                          {selected ? (
+                            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-brass-500 text-[color:var(--bg-base)]">
+                              <Check className="h-3.5 w-3.5 stroke-[2.5]" />
+                            </span>
+                          ) : (
+                            <span className="rounded-full border border-white/10 bg-white/[0.03] px-2 py-0.5 text-[10px] font-medium text-[color:var(--text-tertiary)]">
+                              {opt.badge}
+                            </span>
+                          )}
+                        </div>
+                        <span className="mt-1 text-[11px] leading-snug text-[color:var(--text-secondary)]">
+                          {opt.desc}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="alfredo-section-label">Nome do assistente</label>
                 <input
                   type="text"
-                  value={settings.assistant_name || 'alfredo'}
+                  value={settings.assistant_name || 'Alfredo'}
                   onChange={(e) => handleChange('assistant_name', e.target.value)}
                   className="alfredo-input mt-1"
                 />

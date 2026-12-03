@@ -538,44 +538,51 @@ def get_settings(db: Session = Depends(get_db)):
     settings = db.query(models.Setting).all()
     # Converte de lista de models para um dict simples {key: value}
     settings_dict = {s.key: s.value for s in settings}
+    settings_dict.setdefault("oww_wake_word", "alfredo")
     return settings_dict
 
 @router.post("/settings")
 async def save_settings(payload: SettingsPayload, db: Session = Depends(get_db)):
-    """Salva um dicionário de configurações e avisa satélites se o nome mudar."""
-    name_changed = False
-    new_name = ""
-    
+    """Salva um dicionário de configurações e avisa satélites se a wake word mudar."""
+    wake_changed = False
+    new_wake_word = ""
+
     for key, value in payload.settings.items():
+        if key == "oww_wake_word":
+            val_norm = str(value).strip().lower()
+            if val_norm not in ("alfredo", "alexa", "both"):
+                val_norm = "alfredo"
+            value = val_norm
+
         setting = db.query(models.Setting).filter(models.Setting.key == key).first()
         if setting:
-            if key == "assistant_name" and setting.value != value:
-                name_changed = True
-                new_name = value
+            if key == "oww_wake_word" and setting.value != value:
+                wake_changed = True
+                new_wake_word = value
             setting.value = value
         else:
-            if key == "assistant_name":
-                name_changed = True
-                new_name = value
+            if key == "oww_wake_word":
+                wake_changed = True
+                new_wake_word = value
             new_setting = models.Setting(key=key, value=value)
             db.add(new_setting)
-            
+
     db.commit()
-    
-    # Se o nome do assistente mudou, avisa todos os satélites via WebSocket
-    if name_changed:
+
+    # Se a wake word do OpenWakeWord mudou, avisa todos os satélites via WebSocket em tempo real
+    if wake_changed and new_wake_word:
         from core.api.main import get_active_connections
         active_conns = get_active_connections()
         for device_id, ws in active_conns.items():
             try:
                 await ws.send_json({
                     "type": "update_wake_word",
-                    "wake_word": new_name
+                    "wake_word": new_wake_word,
                 })
             except Exception:
                 pass
-                
-    return {"status": "success"}
+
+    return {"status": "success", "wake_word_updated": wake_changed}
 
 class VoiceTestPayload(BaseModel):
     voice_name: str
