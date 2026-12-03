@@ -1112,109 +1112,108 @@ class AgentRouter:
                 tokens = response.usage_metadata.total_token_count
 
             if response.parts:
-                part = response.parts[0]
-                if part.function_call:
-                    # Preserva qualquer texto que o Gemini gerou junto com a tool call
+                fc_parts = [p for p in response.parts if getattr(p, "function_call", None)]
+                if fc_parts:
+                    # Preserva qualquer texto que o Gemini gerou junto com as tool calls
                     try:
                         gemini_text = response.text
                     except (ValueError, AttributeError):
                         gemini_text = ""
                     if gemini_text.strip():
-                        logger.info(f"Gemini gerou texto + tool: {gemini_text[:60]}...")
+                        logger.info(f"Gemini gerou texto + {len(fc_parts)} tool(s): {gemini_text[:60]}...")
 
-                    function_name = part.function_call.name
-                    # Extrai os argumentos como um dicionario python
-                    arguments = type(part.function_call).to_dict(part.function_call).get("args", {})
-                    arguments["_text"] = text
-                    logger.info(f"Tool Calling: {function_name} com args {arguments}")
-                    
-                    skill = self.skills.get(function_name)
-                    if not skill:
-                        return "Desculpe, a ferramenta solicitada não existe."
+                    direct_responses: list[str] = []
+                    tool_response_parts = []
+                    has_non_direct = False
 
-                    # Injeta o nome da tool nos argumentos para skills que
-                    # atendem múltiplas tools (ex: AmbienceSkill lida com
-                    # set_ambient e stop_ambient).
-                    if "_tool_name" not in arguments:
-                        arguments["_tool_name"] = function_name
+                    for part in fc_parts:
+                        function_name = part.function_call.name
+                        arguments = type(part.function_call).to_dict(part.function_call).get("args", {})
+                        arguments["_text"] = text
+                        logger.info(f"Tool Calling: {function_name} com args {arguments}")
 
-                    if hasattr(skill, "execute_tool"):
-                        tool_result_obj = skill.execute_tool(arguments, context)
-                    else:
-                        tool_result_obj = skill.execute(text, context)
-                        
-                    logger.info(f"Resultado da Tool: {tool_result_obj}")
-
-                    # Persist session state if skill returned session data
-                    if isinstance(tool_result_obj, dict):
-                        session_data = tool_result_obj.get("session")
-                        if session_data is not None and db and room_id:
-                            from datetime import datetime, timezone
-                            existing = db.query(models.SessionState).filter(
-                                models.SessionState.room_id == room_id
-                            ).first()
-                            if session_data.get("end"):
-                                if existing:
-                                    db.delete(existing)
-                                    db.commit()
-                                    logger.info(f"Sessão encerrada para sala {room_id}")
+                        skill = self.skills.get(function_name)
+                        if not skill:
+                            tool_result_obj = {"error": f"Ferramenta '{function_name}' não existe."}
+                        else:
+                            if "_tool_name" not in arguments:
+                                arguments["_tool_name"] = function_name
+                            if hasattr(skill, "execute_tool"):
+                                tool_result_obj = skill.execute_tool(arguments, context)
                             else:
-                                if existing:
-                                    existing.skill_name = function_name
-                                    existing.state_data = json.dumps(session_data.get("params", {}))
-                                    existing.updated_at = datetime.now(timezone.utc)
+                                tool_result_obj = skill.execute(text, context)
+
+                        logger.info(f"Resultado da Tool ({function_name}): {tool_result_obj}")
+
+                        # Persist session state if skill returned session data
+                        if isinstance(tool_result_obj, dict):
+                            session_data = tool_result_obj.get("session")
+                            if session_data is not None and db and room_id:
+                                from datetime import datetime, timezone
+                                existing = db.query(models.SessionState).filter(
+                                    models.SessionState.room_id == room_id
+                                ).first()
+                                if session_data.get("end"):
+                                    if existing:
+                                        db.delete(existing)
+                                        db.commit()
+                                        logger.info(f"Sessão encerrada para sala {room_id}")
                                 else:
-                                    new_session = models.SessionState(
-                                        room_id=room_id,
-                                        skill_name=function_name,
-                                        state_data=json.dumps(session_data.get("params", {}))
-                                    )
-                                    db.add(new_session)
-                                db.commit()
-                                logger.info(f"Sessão salva para sala {room_id}: {function_name}")
+                                    if existing:
+                                        existing.skill_name = function_name
+                                        existing.state_data = json.dumps(session_data.get("params", {}))
+                                        existing.updated_at = datetime.now(timezone.utc)
+                                    else:
+                                        new_session = models.SessionState(
+                                            room_id=room_id,
+                                            skill_name=function_name,
+                                            state_data=json.dumps(session_data.get("params", {}))
+                                        )
+                                        db.add(new_session)
+                                    db.commit()
+                                    logger.info(f"Sessão salva para sala {room_id}: {function_name}")
 
-                    # DIRECT RESPONSE OPTIMIZATION:
-                    # If tool returned a string or has direct_response, skip second Gemini call
-                    if isinstance(tool_result_obj, str):
-                        logger.info(f"Tool retornou string direta — pulando segunda chamada Gemini")
-                        if db and room_id:
-                            from core.brain.memory import models
-                            ai_usage = models.AIUsage(
-                                provider=f"Gemini (Key {selected_key_number})",
-                                tokens_used=tokens,
-                                latency_ms=latency_ms,
-                                room_id=room_id
-                            )
-                            db.add(ai_usage)
-                            db.commit()
-                        return tool_result_obj
-                    if isinstance(tool_result_obj, dict) and tool_result_obj.get("direct_response"):
-                        logger.info(f"Tool tem direct_response — pulando segunda chamada Gemini")
-                        if db and room_id:
-                            from core.brain.memory import models
-                            ai_usage = models.AIUsage(
-                                provider=f"Gemini (Key {selected_key_number})",
-                                tokens_used=tokens,
-                                latency_ms=latency_ms,
-                                room_id=room_id
-                            )
-                            db.add(ai_usage)
-                            db.commit()
-                        # Concatena o texto do Gemini com o resultado real da tool
-                        if gemini_text.strip():
-                            return f"{gemini_text} {tool_result_obj['direct_response']}"
-                        return tool_result_obj["direct_response"]
-
-                    logger.info("Enviando resultado da ferramenta de volta para o Gemini...")
-                    tool_start_time = time.time()
-                    tool_response = chat.send_message(
-                        genai.protos.Part(
-                            function_response=genai.protos.FunctionResponse(
-                                name=function_name,
-                                response={"result": tool_result_obj}
+                        # Sempre registra FunctionResponse para manter paridade com os function_calls do turno
+                        tool_response_parts.append(
+                            genai.protos.Part(
+                                function_response=genai.protos.FunctionResponse(
+                                    name=function_name,
+                                    response={"result": tool_result_obj}
+                                )
                             )
                         )
-                    )
+
+                        if isinstance(tool_result_obj, str):
+                            if tool_result_obj not in direct_responses:
+                                direct_responses.append(tool_result_obj)
+                        elif isinstance(tool_result_obj, dict) and tool_result_obj.get("direct_response"):
+                            dr = str(tool_result_obj["direct_response"])
+                            if dr not in direct_responses:
+                                direct_responses.append(dr)
+                        else:
+                            has_non_direct = True
+
+                    # Se TODAS as tools retornaram direct_response, pula segunda chamada ao Gemini
+                    if not has_non_direct and direct_responses:
+                        logger.info(f"{len(fc_parts)} tool(s) retornaram resposta direta — pulando segunda chamada Gemini")
+                        if db and room_id:
+                            from core.brain.memory import models
+                            ai_usage = models.AIUsage(
+                                provider=f"Gemini (Key {selected_key_number})",
+                                tokens_used=tokens,
+                                latency_ms=latency_ms,
+                                room_id=room_id
+                            )
+                            db.add(ai_usage)
+                            db.commit()
+                        combined = " ".join(direct_responses)
+                        if gemini_text.strip():
+                            return f"{gemini_text} {combined}"
+                        return combined
+
+                    logger.info(f"Enviando {len(tool_response_parts)} resultado(s) de ferramenta de volta para o Gemini...")
+                    tool_start_time = time.time()
+                    tool_response = chat.send_message(tool_response_parts)
                     latency_ms += int((time.time() - tool_start_time) * 1000)
                     if tool_response.usage_metadata:
                         tokens += tool_response.usage_metadata.total_token_count

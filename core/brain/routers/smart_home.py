@@ -62,14 +62,15 @@ _ROOM_MAP = _load_ambientes()
 
 # Ações
 _ACTIONS_ON = frozenset({
-    "liga", "ligar", "acende", "acender", "ativa", "ativar",
-    "ascende", "ascender", "abrir", "abre", "coloca", "colocar",
-    "coloque", "bota", "botar", "poe", "por",
+    "liga", "ligue", "ligar", "acende", "acenda", "acender", "ativa", "ative", "ativar",
+    "ascende", "ascenda", "ascender", "abrir", "abre", "abra", "coloca", "colocar",
+    "coloque", "bota", "bote", "botar", "poe", "ponha", "por",
 })
 _ACTIONS_OFF = frozenset({
-    "desliga", "desligar", "apaga", "apagar", "desativa", "desativar",
-    "apague", "fecha", "fechar", "tira", "tirar", "remove", "remover",
-    "para", "parar",
+    "desliga", "desligue", "desligar", "apaga", "apague", "apagar",
+    "desativa", "desative", "desativar", "fecha", "feche", "fechar",
+    "tira", "tire", "tirar", "remove", "remova", "remover",
+    "para", "pare", "parar",
 })
 _ACTIONS_TOGGLE = frozenset({"alterna", "alternar"})
 

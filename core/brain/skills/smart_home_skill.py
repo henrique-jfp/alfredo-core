@@ -266,13 +266,9 @@ class SmartHomeSkill:
     """Controla dispositivos de casa inteligente via Home Assistant."""
 
     def execute_tool(self, arguments: Dict[str, Any], context: Dict[str, Any]) -> str | dict:
-        """Ponto de entrada principal. Recebe argumentos do parser e contexto do pipeline."""
-
-        action = arguments.get("action")
-        device_type = arguments.get("device_type")
-        device_name = arguments.get("device_name")
-        target_room = arguments.get("target_room")
-        scene_prefix = arguments.get("scene_prefix")
+        """Ponto de entrada principal. Recebe argumentos do parser e contexto do pipeline.
+        Suporta tanto uma única ação quanto lotes (`{"actions": [...]}`) gerados
+        pelo FastSemanticRouter para comandos compostos ("desligue a luz e o ventilador")."""
 
         db = context.get("db")
         fallback_room_id = context.get("room_id")
@@ -280,63 +276,83 @@ class SmartHomeSkill:
         if not db:
             return "Erro: banco de dados não disponível."
 
-        if not action:
-            return {"direct_response": "Não entendi qual ação você quer executar. Pode repetir?"}
+        # Normaliza entrada para lista de sub-comandos (suporte nativo a multi-comandos)
+        batch = arguments.get("actions")
+        if isinstance(batch, list) and batch:
+            sub_commands = [cmd for cmd in batch if isinstance(cmd, dict)]
+        else:
+            sub_commands = [arguments]
 
-        # ── Resolve o cômodo ──────────────────────────────────────────
-        resolved_room_id = _resolve_room_id(db, target_room, fallback_room_id)
-        if not resolved_room_id:
-            return {"direct_response": "Não encontrei nenhum cômodo cadastrado."}
+        jobs = []
+        seen_jobs = set()
+        any_valid_action = False
 
-        logger.info(f"SmartHome: action={action}, type={device_type}, name={device_name}, room={resolved_room_id}")
+        for cmd in sub_commands:
+            action = cmd.get("action")
+            device_type = cmd.get("device_type")
+            device_name = cmd.get("device_name")
+            target_room = cmd.get("target_room")
 
-        # ── Busca dispositivos ────────────────────────────────────────
-        devices = _resolve_devices(db, resolved_room_id, device_type, device_name)
+            if not action:
+                continue
+            any_valid_action = True
 
-        if not devices:
-            # Tenta sem device_name (pode ser que "ventilador 3" não esteja exato)
-            if device_name:
+            # ── Resolve o cômodo ──────────────────────────────────────────
+            resolved_room_id = _resolve_room_id(db, target_room, fallback_room_id)
+            if not resolved_room_id:
+                logger.warning(f"SmartHome: cômodo não encontrado para target_room={target_room}")
+                continue
+
+            logger.info(f"SmartHome: action={action}, type={device_type}, name={device_name}, room={resolved_room_id}")
+
+            # ── Busca dispositivos ────────────────────────────────────────
+            devices = _resolve_devices(db, resolved_room_id, device_type, device_name)
+
+            if not devices and device_name:
+                # Tenta sem device_name (pode ser que "ventilador 3" não esteja exato)
                 devices = _resolve_devices(db, resolved_room_id, device_type, None)
 
             if not devices:
                 logger.warning(f"Nenhum dispositivo encontrado: room={resolved_room_id}, type={device_type}, name={device_name}")
-                return {"direct_response": "Ok."}
+                continue
 
-        # ── Seleciona os melhores dispositivos (cena vs entidade) ─────
-        selected = _pick_best_device(devices, action, device_name, device_type)
+            # ── Seleciona os melhores dispositivos (cena vs entidade) ─────
+            selected = _pick_best_device(devices, action, device_name, device_type)
 
-        if not selected:
-            logger.warning(f"Nenhum dispositivo selecionado após filtragem: room={resolved_room_id}")
+            if not selected:
+                logger.warning(f"Nenhum dispositivo selecionado após filtragem: room={resolved_room_id}")
+                continue
+
+            # ── Monta os jobs para execução em background ─────────────────
+            for dev in selected:
+                is_scene = dev.entity_id.startswith("scene.")
+                if action in ("turn_off", "turn_on") and is_scene:
+                    job = {
+                        "entity_id": dev.entity_id,
+                        "action": "activate_scene",
+                    }
+                else:
+                    job = {
+                        "entity_id": dev.entity_id,
+                        "action": action,
+                        "kwargs": {
+                            k: v for k, v in {
+                                "brightness": cmd.get("brightness"),
+                                "speed": cmd.get("speed"),
+                                "color": cmd.get("color"),
+                            }.items() if v is not None
+                        },
+                    }
+                job_key = (job["entity_id"], job["action"])
+                if job_key not in seen_jobs:
+                    seen_jobs.add(job_key)
+                    jobs.append(job)
+
+        if not any_valid_action:
+            return {"direct_response": "Não entendi qual ação você quer executar. Pode repetir?"}
+
+        if not jobs:
             return {"direct_response": "Ok."}
-
-        # ── Monta os jobs para execução em background ─────────────────
-        jobs = []
-        for dev in selected:
-            is_scene = dev.entity_id.startswith("scene.")
-
-            if action == "turn_off" and is_scene:
-                # Cena de desligar: ativamos a cena (que internamente desliga)
-                jobs.append({
-                    "entity_id": dev.entity_id,
-                    "action": "activate_scene",
-                })
-            elif action == "turn_on" and is_scene:
-                jobs.append({
-                    "entity_id": dev.entity_id,
-                    "action": "activate_scene",
-                })
-            else:
-                jobs.append({
-                    "entity_id": dev.entity_id,
-                    "action": action,
-                    "kwargs": {
-                        k: v for k, v in {
-                            "brightness": arguments.get("brightness"),
-                            "speed": arguments.get("speed"),
-                            "color": arguments.get("color"),
-                        }.items() if v is not None
-                    },
-                })
 
         logger.info(f"SmartHome: despachando {len(jobs)} job(s) em background: "
                      f"{[j['entity_id'] for j in jobs]}")
