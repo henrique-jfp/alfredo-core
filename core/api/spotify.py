@@ -98,24 +98,63 @@ def get_now_playing(request: Request, db: Session = Depends(get_db)):
     return spotify_service.get_now_playing(sp)
 
 
+def _poll_now_playing_sync(redirect_uri: str) -> tuple[dict, bool]:
+    """Consulta o estado do Spotify em thread separada com sessão DB curta.
+    Retorna (payload, is_auth_error).
+    """
+    from core.brain.memory.database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        sp = spotify_service.get_spotify_client(db, redirect_uri)
+        if sp:
+            return spotify_service.get_now_playing(sp), False
+        return {"error": "not_authenticated"}, False
+    except Exception as e:
+        err_str = str(e).lower()
+        is_auth_err = any(k in err_str for k in ("invalid_client", "invalid_grant", "unauthorized", "401", "403"))
+        if is_auth_err:
+            return {"error": "not_authenticated", "detail": str(e)}, True
+        raise
+    finally:
+        db.close()
+
+
 @router.get("/now-playing/stream")
-async def stream_now_playing(request: Request, db: Session = Depends(get_db)):
-    redirect_uri = _get_dynamic_redirect_uri(db, request)
+async def stream_now_playing(request: Request):
+    from core.brain.memory.database import SessionLocal
+
+    db_init = SessionLocal()
+    try:
+        redirect_uri = _get_dynamic_redirect_uri(db_init, request)
+    finally:
+        db_init.close()
 
     async def event_stream():
+        backoff = 2
+        auth_error_logged = False
         while True:
             try:
                 if await request.is_disconnected():
                     break
-                sp = spotify_service.get_spotify_client(db, redirect_uri)
-                if sp:
-                    data = spotify_service.get_now_playing(sp)
-                else:
-                    data = {"error": "not_authenticated"}
+                data, is_auth_err = await asyncio.to_thread(_poll_now_playing_sync, redirect_uri)
+                if is_auth_err:
+                    if not auth_error_logged:
+                        logger.warning(f"Spotify não autenticado/invalid_client no SSE now-playing (pausando polling por 60s): {data.get('detail')}")
+                        auth_error_logged = True
+                    yield f"data: {json.dumps({'error': 'not_authenticated'})}\n\n"
+                    await asyncio.sleep(60)
+                    continue
+
+                auth_error_logged = False
+                backoff = 2
                 yield f"data: {json.dumps(data)}\n\n"
             except Exception as e:
                 logger.error(f"Erro no SSE now-playing: {e}")
                 yield f"data: {json.dumps({'error': 'api_error'})}\n\n"
+                backoff = min(backoff * 2, 30)
+                await asyncio.sleep(backoff)
+                continue
             await asyncio.sleep(2)
 
     return StreamingResponse(
