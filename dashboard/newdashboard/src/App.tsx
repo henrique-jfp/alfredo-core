@@ -18,6 +18,18 @@ import { VirtualKeyboard } from './components/VirtualKeyboard';
 import { WebMic } from './components/WebMic';
 import { AmbientBackground } from './components/AmbientBackground';
 import { ToastProvider } from './components/Toast';
+import { api } from './lib/api';
+
+function applyDashboardTheme(theme?: string | null) {
+  const normalized = (theme || 'brass').toLowerCase();
+  const valid = normalized === 'sapphire' || normalized === 'ruby' ? normalized : 'brass';
+  document.documentElement.setAttribute('data-theme', valid);
+  try {
+    localStorage.setItem('alfredo_theme', valid);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 const tabVariants = {
   initial: { opacity: 0, y: 16, scale: 0.98 },
@@ -38,6 +50,18 @@ export default function App() {
   const [keyboardHeight, setKeyboardHeight] = useState(0);
 
   useEffect(() => {
+    // Aplica tema salvo imediatamente (zero flicker) e sincroniza com o servidor
+    applyDashboardTheme(localStorage.getItem('alfredo_theme'));
+    api.getSettings()
+      .then((s) => {
+        if (s && s.dashboard_theme) {
+          applyDashboardTheme(s.dashboard_theme);
+        }
+      })
+      .catch(() => {
+        // mantém tema local se offline
+      });
+
     // Check if mode is forced via URL or localStorage
     const params = new URLSearchParams(window.location.search);
     const urlMode = params.get('mode');

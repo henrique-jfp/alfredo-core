@@ -256,6 +256,7 @@ def _execute_ha_calls(jobs: List[Dict[str, Any]]):
         f"HA background: {ok_count} ok, {fail_count} falhas, "
         f"{len(jobs)} chamadas em {elapsed:.0f}ms"
     )
+    return ok_count, fail_count
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -352,12 +353,30 @@ class SmartHomeSkill:
             return {"direct_response": "Não entendi qual ação você quer executar. Pode repetir?"}
 
         if not jobs:
-            return {"direct_response": "Ok."}
+            return {
+                "direct_response": "Não encontrei nenhum dispositivo correspondente nesse cômodo.",
+                "status": "not_found",
+            }
 
-        logger.info(f"SmartHome: despachando {len(jobs)} job(s) em background: "
+        logger.info(f"SmartHome: despachando {len(jobs)} job(s): "
                      f"{[j['entity_id'] for j in jobs]}")
 
-        # ── Dispara em background (não bloqueia!) ─────────────────────
+        # No WhatsApp, executa de forma síncrona para confirmar se o Home Assistant realmente executou
+        if context.get("source") == "whatsapp":
+            ok_count, fail_count = _execute_ha_calls(jobs)
+            if ok_count == 0 and fail_count > 0:
+                return {
+                    "direct_response": "Não consegui acionar o dispositivo no Home Assistant agora. Tente novamente em instantes.",
+                    "status": "error",
+                }
+            if ok_count > 0 and fail_count > 0:
+                return {
+                    "direct_response": "Consegui acionar apenas parte dos dispositivos — alguns falharam no Home Assistant.",
+                    "status": "partial",
+                }
+            return {"direct_response": "Ok.", "status": "success"}
+
+        # ── No satélite de voz, dispara em background (não bloqueia o TTS!) ──
         threading.Thread(target=_execute_ha_calls, args=(jobs,), daemon=True).start()
 
         return {"direct_response": "Ok."}

@@ -1,5 +1,6 @@
 import os
 import re
+import time
 import uuid
 import base64
 import logging
@@ -231,6 +232,55 @@ def _transcribe_audio_base64(b64_data: str) -> Optional[str]:
                     pass
 
 
+def _strip_lang_tags(text: str) -> str:
+    """Remove tags <lang="...">...</lang> usadas pelo TTS antes de enviar texto no WhatsApp."""
+    if not text:
+        return ""
+    return re.sub(r"</?lang[^>]*>", "", text).strip()
+
+
+def _resolve_target_satellite_id(db: Session, room_id: str) -> Optional[str]:
+    """Localiza um satélite online para o cômodo informado (com fallback para o satélite da sala)."""
+    from core.api.satellite import manager
+
+    active = manager.active_satellites
+    if not active:
+        return None
+
+    # 1. Tenta um dispositivo cadastrado no cômodo alvo que esteja online
+    try:
+        room_devices = db.query(models.Device).filter(models.Device.room_id == room_id).all()
+        for dev in room_devices:
+            if dev.device_id in active:
+                return dev.device_id
+    except Exception as e:
+        logger.warning(f"[WA Webhook] Falha ao consultar satélite do cômodo {room_id}: {e}")
+
+    # 2. Fallback: satélite da sala ou primeiro satélite físico ativo
+    active_ids = [sid for sid in active if sid != "dashboard-virtual-mic"]
+    if "server-satellite-sala" in active_ids:
+        return "server-satellite-sala"
+    return active_ids[0] if active_ids else None
+
+
+def _retarget_ws_tasks_for_room(context: dict, db: Session, room_id: str) -> None:
+    """Redireciona ws_tasks com device_id virtual (whatsapp:...) para o satélite físico do cômodo."""
+    tasks = context.get("ws_tasks") or []
+    if not tasks:
+        return
+    from core.api.satellite import manager
+
+    target_sat = None
+    for task in tasks:
+        dev_id = task.get("device_id")
+        if dev_id and dev_id in manager.active_satellites:
+            continue
+        if target_sat is None:
+            target_sat = _resolve_target_satellite_id(db, room_id)
+        if target_sat:
+            task["device_id"] = target_sat
+
+
 async def _process_webhook_command(
     sender_phone: str,
     text: Optional[str],
@@ -263,6 +313,7 @@ async def _process_webhook_command(
         default_room = resident.default_room_id or "ROOM_LIVING"
         logger.info(f"[WA Webhook] Morador={resident.name} (room={default_room}, audio={wants_audio}) disse: {text!r}")
 
+        t_start = time.time()
         agent = get_router()
         context = {
             "db": db,
@@ -274,6 +325,7 @@ async def _process_webhook_command(
         }
 
         response_text = await asyncio.to_thread(agent.process, text, context)
+        latency_ms = int((time.time() - t_start) * 1000)
 
         if "[IGNORE]" in response_text:
             response_text = response_text.replace("[IGNORE]", "").strip()
@@ -282,16 +334,35 @@ async def _process_webhook_command(
 
         response_text = re.sub(r"\[DOCUMENT_FILE=.*?\]", "", response_text).strip()
         response_text = response_text.replace("**", "*")
+        clean_text = _strip_lang_tags(response_text)
 
+        # Persiste histórico da conversa no banco para contexto de curto prazo
+        try:
+            interaction = models.Interaction(
+                device_id=f"whatsapp:{resident.name}",
+                room_id=default_room,
+                input_text=text,
+                output_text=clean_text,
+                latency_ms=latency_ms,
+            )
+            db.add(interaction)
+            db.commit()
+        except Exception as e:
+            logger.warning(f"[WA Webhook] Falha ao salvar interação no histórico: {e}")
+            db.rollback()
+
+        # Redireciona tarefas de satélite (YouTube, timer_start) para o satélite físico do cômodo
+        _retarget_ws_tasks_for_room(context, db, default_room)
         from core.api.dashboard import _dispatch_ws_tasks
         await _dispatch_ws_tasks(context)
 
         # Se o morador mandou áudio e a resposta não for só "Ok.", responde em áudio (com fallback texto)
         sent_audio = False
-        if wants_audio and response_text and response_text.strip().lower() not in {"ok", "ok."}:
+        if wants_audio and response_text and clean_text.lower() not in {"ok", "ok."}:
             wav_out = f"/tmp/wa_out_{uuid.uuid4().hex}.wav"
             ogg_out = wav_out.replace(".wav", ".ogg")
             try:
+                # Mantém tags <lang> no TTS para pronúncia nativa em traduções
                 await tts_engine.synthesize_wav(response_text, wav_out)
                 subprocess.run(
                     ["ffmpeg", "-y", "-i", wav_out, "-c:a", "libopus", "-b:a", "32k", ogg_out],
@@ -310,8 +381,8 @@ async def _process_webhook_command(
                         except Exception:
                             pass
 
-        if not sent_audio and response_text:
-            wa.send_text(resident.phone, response_text)
+        if not sent_audio and clean_text:
+            wa.send_text(resident.phone, clean_text)
     except Exception as e:
         logger.error(f"[WA Webhook] Erro processando comando de {sender_phone}: {e}", exc_info=True)
     finally:
@@ -405,7 +476,8 @@ async def handle_whatsapp_message(req: WhatsappRequest, db: Session = Depends(ge
         response_text = response_text.replace(doc_match.group(0), "").strip()
 
     _QUICK_ACK = {"ok", "ok.", "oque", "oke"}
-    is_action_only = response_text.strip().lower() in _QUICK_ACK
+    clean_text = _strip_lang_tags(response_text)
+    is_action_only = clean_text.lower() in _QUICK_ACK
 
     ogg_filename = None
     if req.wants_audio and not is_action_only:
@@ -424,11 +496,12 @@ async def handle_whatsapp_message(req: WhatsappRequest, db: Session = Depends(ge
         if os.path.exists(audio_filename):
             os.remove(audio_filename)
 
+    _retarget_ws_tasks_for_room(context, db, default_room)
     from core.api.dashboard import _dispatch_ws_tasks
     await _dispatch_ws_tasks(context)
 
     return {
-        "response_text": response_text,
+        "response_text": clean_text,
         "audio_file": ogg_filename if ogg_filename and os.path.exists(ogg_filename) else None,
         "document_file": document_file if document_file and os.path.exists(document_file) else None,
         "is_action_only": is_action_only,

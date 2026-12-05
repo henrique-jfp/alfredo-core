@@ -18,6 +18,7 @@ export function SettingsTab() {
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [isSaving, setIsSaving] = useState(false);
   const [isSwitchingWake, setIsSwitchingWake] = useState(false);
+  const [isSwitchingTheme, setIsSwitchingTheme] = useState(false);
 
   const [locations, setLocations] = useState<Location[]>([]);
   const [locationsLoading, setLocationsLoading] = useState(true);
@@ -100,6 +101,60 @@ export function SettingsTab() {
       toast('error', 'Erro ao trocar wake word', e instanceof Error ? e.message : 'Tente novamente.');
     } finally {
       setIsSwitchingWake(false);
+    }
+  };
+
+  const THEME_OPTIONS = [
+    {
+      id: 'brass',
+      name: 'Brass',
+      desc: 'Ouro clássico',
+      swatchStyle: { backgroundColor: '#c9a24b' },
+      accentText: 'text-[#e6c785]',
+    },
+    {
+      id: 'sapphire',
+      name: 'Safira',
+      desc: 'Azul moderno',
+      swatchStyle: { backgroundColor: '#3b82f6' },
+      accentText: 'text-blue-400',
+    },
+    {
+      id: 'ruby',
+      name: 'Rubi',
+      desc: 'Carmesim vibrante',
+      swatchStyle: { backgroundColor: '#f43f5e' },
+      accentText: 'text-rose-400',
+    },
+  ] as const;
+
+  const activeTheme = (
+    settings.dashboard_theme ||
+    (typeof window !== 'undefined' ? localStorage.getItem('alfredo_theme') : null) ||
+    'brass'
+  ).toLowerCase();
+
+  const handleSelectTheme = async (themeId: 'brass' | 'sapphire' | 'ruby') => {
+    if (isSwitchingTheme || activeTheme === themeId) return;
+    const prevTheme = activeTheme;
+    document.documentElement.setAttribute('data-theme', themeId);
+    try {
+      localStorage.setItem('alfredo_theme', themeId);
+    } catch {
+      // ignore
+    }
+    setSettings((prev) => ({ ...prev, dashboard_theme: themeId }));
+    setIsSwitchingTheme(true);
+    try {
+      await api.saveSettings({ ...settings, dashboard_theme: themeId });
+      const label = THEME_OPTIONS.find((t) => t.id === themeId)?.name || themeId;
+      toast('success', `Tema ${label} aplicado`, 'Paleta salva e aplicada em todo o dashboard.');
+    } catch (e) {
+      document.documentElement.setAttribute('data-theme', prevTheme);
+      setSettings((prev) => ({ ...prev, dashboard_theme: prevTheme }));
+      toast('error', 'Erro ao salvar tema', e instanceof Error ? e.message : 'Tente novamente.');
+    } finally {
+      setIsSwitchingTheme(false);
     }
   };
 
@@ -385,38 +440,52 @@ export function SettingsTab() {
           <div className="alfredo-card p-4 md:p-5">
             <SectionHeading
               eyebrow="Aparência"
-              title="Swatches com preview"
-              subtitle="Cada tema mostra mais do que uma cor solta: ele sugere o clima do dashboard."
+              title="Tema do dashboard"
+              subtitle="Altere a paleta de destaque em tempo real. A escolha fica salva para todos os dispositivos."
             />
 
             <div className="mt-5 grid gap-4 md:grid-cols-3">
-              {[
-                { name: 'Brass', tone: 'brass', swatch: 'bg-brass-500', active: true },
-                { name: 'Safira', tone: 'info', swatch: 'bg-blue-500', active: false },
-                { name: 'Rubi', tone: 'danger', swatch: 'bg-rose-500', active: false },
-              ].map((theme) => (
-                <button
-                  key={theme.name}
-                  className={cn(
-                    'alfredo-card p-4 text-left transition-all',
-                    theme.active ? 'border-brass-500/25 bg-brass-500/10' : 'border-white/5 bg-white/[0.02] hover:bg-white/[0.04]'
-                  )}
-                >
-                  <div className="flex items-center justify-between">
-                    <div className={cn('h-10 w-10 rounded-2xl', theme.swatch)} />
-                    {theme.active ? <Check className="h-4 w-4 text-brass-400" /> : <Palette className="h-4 w-4 text-[color:var(--text-tertiary)]" />}
-                  </div>
-                  <div className="mt-4 text-[15px] font-semibold text-[color:var(--text-primary)]">{theme.name}</div>
-                  <div className="mt-2 rounded-2xl border border-white/5 bg-black/20 p-3">
-                    <div className="h-2 w-2/3 rounded-full bg-white/10" />
-                    <div className="mt-2 h-2 w-1/2 rounded-full bg-white/8" />
-                    <div className="mt-3 flex items-center gap-2">
-                      <Sparkles className={cn('h-3.5 w-3.5', theme.active ? 'text-brass-300' : 'text-[color:var(--text-tertiary)]')} />
-                      <span className="text-[11px] uppercase tracking-[0.16em] text-[color:var(--text-tertiary)]">Preview do dashboard</span>
+              {THEME_OPTIONS.map((theme) => {
+                const isActive = activeTheme === theme.id;
+                return (
+                  <button
+                    key={theme.id}
+                    type="button"
+                    disabled={isSwitchingTheme}
+                    onClick={() => handleSelectTheme(theme.id)}
+                    className={cn(
+                      'alfredo-card p-4 text-left transition-all cursor-pointer',
+                      isActive
+                        ? 'border-brass-500/50 bg-brass-500/12'
+                        : 'border-white/5 bg-white/[0.02] hover:border-white/15 hover:bg-white/[0.04]',
+                      isSwitchingTheme && 'cursor-wait opacity-70'
+                    )}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="h-10 w-10 rounded-2xl shadow-inner" style={theme.swatchStyle} />
+                      {isActive ? (
+                        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-brass-500 text-[color:var(--bg-base)]">
+                          <Check className="h-3.5 w-3.5 stroke-[2.5]" />
+                        </span>
+                      ) : (
+                        <Palette className="h-4 w-4 text-[color:var(--text-tertiary)]" />
+                      )}
                     </div>
-                  </div>
-                </button>
-              ))}
+                    <div className="mt-4 text-[15px] font-semibold text-[color:var(--text-primary)]">{theme.name}</div>
+                    <div className="text-[11px] text-[color:var(--text-secondary)]">{theme.desc}</div>
+                    <div className="mt-3 rounded-2xl border border-white/5 bg-black/20 p-3">
+                      <div className="h-2 w-2/3 rounded-full opacity-80" style={theme.swatchStyle} />
+                      <div className="mt-2 h-2 w-1/2 rounded-full bg-white/10" />
+                      <div className="mt-3 flex items-center gap-2">
+                        <Sparkles className={cn('h-3.5 w-3.5', theme.accentText)} />
+                        <span className="text-[10px] uppercase tracking-[0.16em] text-[color:var(--text-tertiary)]">
+                          {isActive ? 'Ativo' : 'Aplicar tema'}
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>

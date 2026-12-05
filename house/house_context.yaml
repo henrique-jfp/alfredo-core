@@ -39,6 +39,7 @@ ambientes:
       - quarto casal
       - meu quarto
       - quarto principal
+      - quarto
     scene_prefix: casal
 
   - id: ROOM_BEDROOM_LAURA

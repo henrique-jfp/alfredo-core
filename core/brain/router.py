@@ -599,9 +599,46 @@ class AgentRouter:
             }
         ]
 
+    _TEXT_EDIT_KEYWORDS = (
+        "corrija", "corrige", "corrigir", "correção", "correcao",
+        "ortografia", "ortográfico", "ortografico", "gramática", "gramatica",
+        "reescreva", "reescreve", "reescrever",
+        "revise", "revisa", "revisar", "revisão", "revisao",
+        "resuma", "resume", "resumir",
+    )
+
+    def _is_long_or_text_edit(self, text: str) -> bool:
+        """Detecta textos longos, multilinha ou pedidos de edição/correção de texto."""
+        stripped = (text or "").strip()
+        if not stripped:
+            return False
+        if "\n" in stripped or len(stripped.split()) > 18:
+            return True
+        text_lower = stripped.lower()
+        return any(kw in text_lower for kw in self._TEXT_EDIT_KEYWORDS)
+
+    def _should_skip_semantic_router(self, text: str, context: Dict[str, Any] = None) -> bool:
+        """Evita que o SemanticRouter intercepte chamadas internas, sessões ativas ou textos longos/edição."""
+        if context and context.get("_skip_semantic_router", False):
+            return True
+        if self._is_long_or_text_edit(text):
+            return True
+        if context:
+            db = context.get("db")
+            room_id = context.get("room_id")
+            if db and room_id:
+                from core.brain.memory import models
+                if db.query(models.SessionState).filter(models.SessionState.room_id == room_id).first():
+                    return True
+        return False
+
     def _is_simple_query(self, text: str, context: Dict[str, Any] = None) -> bool:
         """Determina heurísticamente se a requisição pode ser respondida pelo Groq Fast Path."""
-        
+        # Textos longos, multilinha ou pedidos de correção/edição/resumo precisam do Gemini
+        # (o Groq fast path limita a 200 tokens e 1-2 frases curtas).
+        if self._is_long_or_text_edit(text):
+            return False
+
         # Se houver uma sessão ativa, não é simple query (precisamos do Gemini para continuar a ferramenta)
         if context:
             db = context.get("db")
@@ -675,6 +712,12 @@ class AgentRouter:
             "todo sábado", "todo sabado", "todo domingo",
             "acende a luz", "acenda a luz", "apaga a luz", "apague a luz",
             "ligar a luz", "desligar a luz",
+            "luz", "luzes", "lâmpada", "lampada", "lâmpadas", "lampadas",
+            "luminária", "luminaria", "abajur",
+            "ventilador", "ventiladores", "exaustor", "ventilação", "ventilacao",
+            "tomada", "tomadas",
+            "liga", "ligue", "ligar", "desliga", "desligue", "desligar",
+            "acende", "acenda", "acender", "apaga", "apague", "apagar",
             # Web Search: faz com que perguntas que exigem busca na web
             # sejam roteadas para o Gemini (que tem tool calling),
             # em vez de irem para o Groq fast path (sem busca).
@@ -732,6 +775,38 @@ class AgentRouter:
             logger.debug(f"Groq: usando chave [{key_num} de {total}]")
         return self._groq_client_cache[cache_key]
 
+    def _get_recent_interactions(self, db, context: Dict[str, Any], limit: int = 3):
+        """Retorna interações recentes com isolamento por canal:
+        - WhatsApp: histórico exclusivo por morador (device_id='whatsapp:<Nome>').
+        - Satélites/cômodos: histórico do cômodo (room_id), excluindo conversas privadas do WhatsApp.
+        """
+        from core.brain.memory import models
+        from datetime import datetime, timedelta, timezone
+
+        room_id = context.get("room_id")
+        device_id = context.get("device_id")
+        is_whatsapp = context.get("source") == "whatsapp"
+
+        ten_minutes_ago = datetime.now(timezone.utc) - timedelta(minutes=10)
+        q = db.query(models.Interaction).filter(
+            models.Interaction.input_text.isnot(None),
+            models.Interaction.output_text.isnot(None),
+            models.Interaction.input_text != "",
+            models.Interaction.timestamp >= ten_minutes_ago,
+        )
+
+        if is_whatsapp and device_id:
+            q = q.filter(models.Interaction.device_id == device_id)
+        elif room_id:
+            q = q.filter(
+                models.Interaction.room_id == room_id,
+                ~models.Interaction.device_id.like("whatsapp:%"),
+            )
+        else:
+            return []
+
+        return q.order_by(models.Interaction.id.desc()).limit(limit).all()
+
     def _process_fast(self, text: str, context: Dict[str, Any]) -> str:
         """Fast path via Groq (~300ms) para queries conversacionais sem tools."""
         groq_client = self._get_groq_client()
@@ -739,8 +814,9 @@ class AgentRouter:
             return None
         import random
         system = (
-            "Você é a Alexa, assistente residencial amigável e natural. "
+            "Você é o Alfredo, assistente residencial amigável e natural. "
             "Responda com 1-2 frases curtas e diretas. NUNCA use emojis. "
+            "Se o usuário te chamar de Alexa, não corrija — é apenas a wake word do sistema. "
             f"Seja variado e criativo — nunca repita respostas (Semente aleatória: {random.randint(1,10000)})."
         )
         db = context.get("db")
@@ -753,15 +829,7 @@ class AgentRouter:
                     memories = "\n".join([f"- {m.fact}" for m in memory_facts])
                     system += f"\n\nFatos sobre o usuário:\n{memories}"
                 # Injetar mini-histórico para contexto conversacional
-                from datetime import datetime, timedelta, timezone
-                ten_minutes_ago = datetime.now(timezone.utc) - timedelta(minutes=10)
-                last_interactions = db.query(models.Interaction).filter(
-                    models.Interaction.room_id == room_id,
-                    models.Interaction.input_text.isnot(None),
-                    models.Interaction.output_text.isnot(None),
-                    models.Interaction.input_text != "",
-                    models.Interaction.timestamp >= ten_minutes_ago
-                ).order_by(models.Interaction.id.desc()).limit(2).all()
+                last_interactions = self._get_recent_interactions(db, context, limit=2)
                 if last_interactions:
                     history = ""
                     for interaction in reversed(last_interactions):
@@ -817,15 +885,7 @@ class AgentRouter:
                 if memory_facts:
                     memories = "\n".join([f"- {m.fact}" for m in memory_facts])
                     system += f"\n\nFatos sobre o usuário:\n{memories}"
-                from datetime import datetime, timedelta, timezone
-                ten_minutes_ago = datetime.now(timezone.utc) - timedelta(minutes=10)
-                last_interactions = db.query(models.Interaction).filter(
-                    models.Interaction.room_id == room_id,
-                    models.Interaction.input_text.isnot(None),
-                    models.Interaction.output_text.isnot(None),
-                    models.Interaction.input_text != "",
-                    models.Interaction.timestamp >= ten_minutes_ago
-                ).order_by(models.Interaction.id.desc()).limit(2).all()
+                last_interactions = self._get_recent_interactions(db, context, limit=2)
                 if last_interactions:
                     history = ""
                     for interaction in reversed(last_interactions):
@@ -935,9 +995,9 @@ class AgentRouter:
 
     def process(self, text: str, context: Dict[str, Any]) -> str:
         # Semantic Router Intercept — executa tools determinísticas sem Gemini
-        # Pula o SemanticRouter para chamadas internas (ex: scheduler, rotinas)
-        # para evitar que prompts internos sejam interceptados como comandos
-        skip_semantic = context.get("_skip_semantic_router", False)
+        # Pula o SemanticRouter para chamadas internas (ex: scheduler, rotinas),
+        # sessões ativas (Quiz/Receita) ou textos longos/pedidos de correção de texto.
+        skip_semantic = self._should_skip_semantic_router(text, context)
         match = None if skip_semantic else self.semantic_router.match(text)
         if match:
             tool_name, tool_args, direct_response = match
@@ -956,7 +1016,7 @@ class AgentRouter:
                 return direct_response
 
         # Fast path: Groq para queries simples que não precisam de ferramentas
-        if self._is_simple_query(text):
+        if self._is_simple_query(text, context):
             fast_result = self._process_fast(text, context)
             if fast_result:
                 logger.info(f"Groq fast path: {fast_result[:60]}...")
@@ -979,15 +1039,8 @@ class AgentRouter:
             from core.brain.memory import models
             from datetime import datetime, timedelta, timezone
             
-            # 1. Fetch short-term history
-            ten_minutes_ago = datetime.now(timezone.utc) - timedelta(minutes=10)
-            last_interactions = db.query(models.Interaction).filter(
-                models.Interaction.room_id == room_id,
-                models.Interaction.input_text.isnot(None),
-                models.Interaction.output_text.isnot(None),
-                models.Interaction.input_text != "",
-                models.Interaction.timestamp >= ten_minutes_ago
-            ).order_by(models.Interaction.id.desc()).limit(3).all()
+            # 1. Fetch short-term history (isolado por morador no WhatsApp; por cômodo nos satélites)
+            last_interactions = self._get_recent_interactions(db, context, limit=3)
             
             for interaction in reversed(last_interactions):
                 history_str += f"Usuário: {interaction.input_text}\nAlfredo: {interaction.output_text}\n"
@@ -1091,6 +1144,18 @@ class AgentRouter:
             "Responda APENAS com base nos resultados da busca. "
             "NUNCA invente horários, canais ou informações.\n"
         )
+        if long_term_memory:
+            system_prompt += f"\n{long_term_memory}"
+        if session_context:
+            system_prompt += session_context
+        if history_str:
+            system_prompt += f"\n\nHistórico recente:\n{history_str}"
+
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        now = datetime.now(ZoneInfo("America/Sao_Paulo"))
+        system_prompt += f"\nHorario: {now.strftime('%d/%m/%Y %H:%M')}"
+
         tools = self._get_tools_schema()
         model = genai.GenerativeModel(
             model_name='gemini-3.1-flash-lite',
@@ -1472,14 +1537,7 @@ class AgentRouter:
             from core.brain.memory import models
             from datetime import datetime, timedelta, timezone
             
-            ten_minutes_ago = datetime.now(timezone.utc) - timedelta(minutes=10)
-            last_interactions = db.query(models.Interaction).filter(
-                models.Interaction.room_id == room_id,
-                models.Interaction.input_text.isnot(None),
-                models.Interaction.output_text.isnot(None),
-                models.Interaction.input_text != "",
-                models.Interaction.timestamp >= ten_minutes_ago
-            ).order_by(models.Interaction.id.desc()).limit(3).all()
+            last_interactions = self._get_recent_interactions(db, context, limit=3)
             
             for interaction in reversed(last_interactions):
                 history_str += f"Usuário: {interaction.input_text}\nAlfredo: {interaction.output_text}\n"
