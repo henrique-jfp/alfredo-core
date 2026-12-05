@@ -13,38 +13,61 @@ class ListSkill(Skill):
     def name(self) -> str:
         return "ListSkill"
 
+    @staticmethod
+    def _slugify_list_name(name: str) -> str:
+        name = re.sub(r"[^a-z0-9_ ]+", "", (name or "").strip().lower())
+        name = re.sub(r"\s+", "_", name).strip("_")
+        return name
+
     def _normalize_list_type(self, text: str) -> str:
         """Garante que só usamos os tipos de lista esperados (compras, tarefas, ou compras_*)."""
         normalized = (text or "").strip().lower()
         if not normalized:
             return "compras"
-            
+
         import unicodedata
         normalized = ''.join(c for c in unicodedata.normalize('NFD', normalized) if unicodedata.category(c) != 'Mn')
-        
-        if normalized == "compras" or normalized == "tarefas" or normalized.startswith("compras_"):
-            return normalized.replace(" ", "_")
-            
+
+        if normalized == "compras" or normalized == "tarefas":
+            return normalized
+        if normalized.startswith("compras_"):
+            slug = self._slugify_list_name(normalized[len("compras_"):])
+            return f"compras_{slug}" if slug else "compras"
+
         if any(w in normalized for w in ("tarefa", "lembrete", "fazer")):
             return "tarefas"
-            
-        import re
-        # Tenta pegar "compras de X" ou "lista de compras para Y"
-        match = re.search(r'(?:lista\s+(?:de\s+)?)?compras?\s+(?:de|para\s+o|para\s+a|para|pro|pra|do|da)\s+([a-z0-9_ ]+)', normalized)
+
+        _GENERIC_SHOPPING = {"compras", "compra", "geral", "padrao", "mercado", "feira", "supermercado", "dispensa", "despensa"}
+
+        # 1. "lista (de compras) chamada/com nome X"
+        match = re.search(r'(?:lista\s+(?:de\s+compras\s+)?)?(?:chamada|com\s+nome(?:\s+de)?|nomeada)\s+([a-z0-9_ ]+?)(?:\s+(?:e\s+(?:adicion|coloc|poe|inclui)|com\s+o\s+item)|$)', normalized)
         if match:
-            name = match.group(1).strip().replace(" ", "_")
-            return f"compras_{name}"
-            
-        # Tenta pegar "lista do shopping", "lista da viagem" (sem a palavra compras)
-        match = re.search(r'lista\s+(?:de|para\s+o|para\s+a|para|pro|pra|do|da)\s+([a-z0-9_ ]+)', normalized)
+            slug = self._slugify_list_name(match.group(1))
+            if slug and slug not in _GENERIC_SHOPPING:
+                return f"compras_{slug}"
+
+        # 2. "compras de/para/do/da X"
+        match = re.search(r'(?:lista\s+(?:de\s+)?)?compras?\s+(?:de|para\s+o|para\s+a|para|pro|pra|do|da)\s+([a-z0-9_ ]+?)(?:\s+(?:e\s+(?:adicion|coloc|poe|inclui))|$)', normalized)
         if match:
-            name = match.group(1).strip()
-            if name not in ("compras", "tarefas", "lembretes", "fazer", "tarefa", "mercado", "feira", "supermercado", "dispensa", "despensa"):
-                return f"compras_{name.replace(' ', '_')}"
-                
+            slug = self._slugify_list_name(match.group(1))
+            if slug and slug not in _GENERIC_SHOPPING:
+                return f"compras_{slug}"
+
+        # 3. "lista do shopping", "lista da viagem", "nova lista reforma"
+        match = re.search(r'(?:nova\s+)?lista\s+(?:(?:de|para\s+o|para\s+a|para|pro|pra|do|da)\s+)?([a-z0-9_ ]+?)(?:\s+(?:e\s+(?:adicion|coloc|poe|inclui))|$)', normalized)
+        if match:
+            slug = self._slugify_list_name(match.group(1))
+            if slug and slug not in _GENERIC_SHOPPING and slug not in ("tarefas", "lembretes", "fazer", "tarefa"):
+                return f"compras_{slug}"
+
         if any(w in normalized for w in ("compra", "mercado", "feira", "supermercado", "dispensa", "despensa")):
             return "compras"
-            
+
+        # 4. Se o Gemini passou diretamente um nome curto de lista específica (ex: "reforma", "churrasco", "shopee")
+        slug = self._slugify_list_name(normalized)
+        if slug and len(slug.split("_")) <= 4 and slug not in _GENERIC_SHOPPING:
+            return f"compras_{slug}"
+
         return "compras"
 
     def can_handle(self, intent: str, text: str) -> bool:

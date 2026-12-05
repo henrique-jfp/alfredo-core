@@ -22,6 +22,8 @@ BASE_DIR = Path("/home/pvserver/alfredo-core")
 ENV_FILE = BASE_DIR / ".env"
 STATE_FILE = BASE_DIR / "data" / "healthcheck_state.json"
 REMINDER_INTERVAL_SEC = 24 * 3600  # 24h entre lembretes de falha contínua
+FAILURE_THRESHOLD = 2  # Exige 2 falhas consecutivas antes de alertar (evita falsos positivos)
+DEFAULT_LOGS_GROUP_NAME = "Logs do pvserver"
 
 
 def load_env(path: Path) -> dict[str, str]:
@@ -155,14 +157,60 @@ def _get_admin_phones(env: dict[str, str]) -> list[str]:
     return phones
 
 
-def send_whatsapp(env: dict[str, str], text: str) -> bool:
-    """Envia alerta EXCLUSIVAMENTE pela instância alfredo_core para todos os moradores admin."""
+def _resolve_logs_group_jid(
+    env: dict[str, str],
+    wa_url: str,
+    api_key: str,
+    instance: str,
+    cached_jid: str | None = None,
+) -> str | None:
+    """Resolve o JID (@g.us) do grupo de logs (via env explícito, cache ou busca pelo nome na Evolution API)."""
+    explicit = (env.get("ALFREDO_WA_LOGS_GROUP_JID") or env.get("HEALTHCHECK_WA_GROUP_JID") or "").strip()
+    if explicit:
+        return explicit if "@" in explicit else f"{explicit}@g.us"
+
+    if cached_jid and "@g.us" in cached_jid:
+        return cached_jid
+
+    group_name = (
+        env.get("ALFREDO_WA_LOGS_GROUP_NAME")
+        or env.get("HEALTHCHECK_WA_LOGS_GROUP")
+        or DEFAULT_LOGS_GROUP_NAME
+    ).strip().lower()
+    if not group_name:
+        return None
+
+    try:
+        req = urllib.request.Request(
+            f"{wa_url}/group/fetchAllGroups/{instance}?getParticipants=false",
+            headers={"apikey": api_key},
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            groups = json.loads(resp.read().decode())
+        if isinstance(groups, list):
+            for g in groups:
+                subj = (g.get("subject") or "").strip().lower()
+                if subj == group_name and g.get("id"):
+                    return g["id"]
+            # Fallback parcial se o nome tiver emoji/espaço extra
+            for g in groups:
+                subj = (g.get("subject") or "").strip().lower()
+                if group_name in subj and g.get("id"):
+                    return g["id"]
+    except Exception as e:
+        print(f"Aviso: não foi possível consultar grupos na Evolution API: {e}", file=sys.stderr)
+    return None
+
+
+def send_whatsapp(env: dict[str, str], text: str, state: dict | None = None) -> bool:
+    """Envia alerta EXCLUSIVAMENTE pela instância alfredo_core.
+    Prioriza o grupo de logs ('Logs do pvserver'); só cai para admins privados se o grupo não existir.
+    """
     wa_url = (env.get("ALFREDO_WA_URL") or env.get("HEALTHCHECK_WA_URL") or "http://127.0.0.1:8085").rstrip("/")
     api_key = env.get("ALFREDO_WA_APIKEY") or env.get("HEALTHCHECK_WA_APIKEY") or ""
     instance = (env.get("ALFREDO_WA_INSTANCE") or "alfredo_core").strip()
-    admins = _get_admin_phones(env)
-    if not api_key or not admins:
-        print("ERRO: ALFREDO_WA_APIKEY ou moradores admin não configurados", file=sys.stderr)
+    if not api_key:
+        print("ERRO: ALFREDO_WA_APIKEY não configurada", file=sys.stderr)
         return False
 
     # Confirma que a instância exclusiva está aberta (NUNCA usa instâncias de outros projetos)
@@ -179,10 +227,22 @@ def send_whatsapp(env: dict[str, str], text: str) -> bool:
         print(f"ERRO consultando Evolution API: {e}", file=sys.stderr)
         return False
 
+    cached_jid = state.get("_logs_group_jid") if isinstance(state, dict) else None
+    group_jid = _resolve_logs_group_jid(env, wa_url, api_key, instance, cached_jid)
+    if group_jid:
+        if isinstance(state, dict):
+            state["_logs_group_jid"] = group_jid
+        targets = [group_jid]
+    else:
+        targets = _get_admin_phones(env)
+        if not targets:
+            print("ERRO: Grupo de logs não encontrado e nenhum morador admin configurado", file=sys.stderr)
+            return False
+
     ok_any = False
-    for number in admins:
+    for target in targets:
         try:
-            payload = json.dumps({"number": number, "text": text}).encode("utf-8")
+            payload = json.dumps({"number": target, "text": text}).encode("utf-8")
             req = urllib.request.Request(
                 f"{wa_url}/message/sendText/{instance}",
                 data=payload,
@@ -193,7 +253,7 @@ def send_whatsapp(env: dict[str, str], text: str) -> bool:
                 if 200 <= resp.status < 300:
                     ok_any = True
         except Exception as e:
-            print(f"ERRO enviando WhatsApp para {number}: {e}", file=sys.stderr)
+            print(f"ERRO enviando WhatsApp para {target}: {e}", file=sys.stderr)
     return ok_any
 
 
@@ -238,37 +298,47 @@ def main() -> int:
     if args.dry_run:
         return 0
 
+    prev = load_state()
     if args.test:
         lines = [f"🎩 *Alfredo Healthcheck (Teste)* — {ts_str}\n"]
         for name, (ok, detail) in checks.items():
             lines.append(f"{'✅' if ok else '❌'} *{name}:* {detail}")
-        sent = send_whatsapp(env, "\n".join(lines))
+        sent = send_whatsapp(env, "\n".join(lines), state=prev)
+        save_state(prev)
         print("WhatsApp test sent:", sent)
         return 0 if sent else 1
 
-    prev = load_state()
     new_failures = []
     reminders = []
     recovered = []
     next_state = {}
+    if "_logs_group_jid" in prev:
+        next_state["_logs_group_jid"] = prev["_logs_group_jid"]
 
     for name, (ok, detail) in checks.items():
-        old = prev.get(name, {"ok": True, "last_alert": 0})
+        old = prev.get(name, {"ok": True, "last_alert": 0, "fail_streak": 0, "alerted": False})
         if not ok:
-            if old.get("ok", True):
+            streak = int(old.get("fail_streak", 0)) + 1
+            was_alerted = bool(old.get("alerted", not old.get("ok", True)))
+            if not was_alerted and streak >= FAILURE_THRESHOLD:
                 new_failures.append((name, detail))
-                next_state[name] = {"ok": False, "detail": detail, "last_alert": now}
-            elif now - old.get("last_alert", 0) >= REMINDER_INTERVAL_SEC:
+                next_state[name] = {"ok": False, "detail": detail, "last_alert": now, "fail_streak": streak, "alerted": True}
+            elif was_alerted and now - old.get("last_alert", 0) >= REMINDER_INTERVAL_SEC:
                 reminders.append((name, detail))
-                next_state[name] = {"ok": False, "detail": detail, "last_alert": now}
+                next_state[name] = {"ok": False, "detail": detail, "last_alert": now, "fail_streak": streak, "alerted": True}
             else:
-                next_state[name] = {"ok": False, "detail": detail, "last_alert": old.get("last_alert", now)}
+                next_state[name] = {
+                    "ok": False,
+                    "detail": detail,
+                    "last_alert": old.get("last_alert", 0),
+                    "fail_streak": streak,
+                    "alerted": was_alerted,
+                }
         else:
-            if not old.get("ok", True):
+            was_alerted = bool(old.get("alerted", not old.get("ok", True)))
+            if was_alerted:
                 recovered.append((name, detail))
-            next_state[name] = {"ok": True, "detail": detail, "last_alert": 0}
-
-    save_state(next_state)
+            next_state[name] = {"ok": True, "detail": detail, "last_alert": 0, "fail_streak": 0, "alerted": False}
 
     if new_failures or reminders or recovered:
         parts = [f"🎩 *Alfredo OS — Alerta do Servidor* ({ts_str})"]
@@ -284,7 +354,9 @@ def main() -> int:
             parts.append("\n🎉 *Recuperados:*")
             for name, detail in recovered:
                 parts.append(f"• ✅ *{name}:* {detail}")
-        send_whatsapp(env, "\n".join(parts))
+        send_whatsapp(env, "\n".join(parts), state=next_state)
+
+    save_state(next_state)
 
     return 0
 
