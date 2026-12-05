@@ -174,7 +174,14 @@ if _gmaps_key:
     finally:
         db_session.close()
 
-app = FastAPI(title="Alfredo Home OS API", version="1.0.0")
+_DEBUG_DOCS = os.getenv("ALFREDO_DEBUG", "").strip() == "1"
+app = FastAPI(
+    title="Alfredo Home OS API",
+    version="1.0.0",
+    docs_url="/docs" if _DEBUG_DOCS else None,
+    redoc_url="/redoc" if _DEBUG_DOCS else None,
+    openapi_url="/openapi.json" if _DEBUG_DOCS else None,
+)
 
 from core.api.satellite import manager
 
@@ -334,6 +341,9 @@ async def process_voice(
         media_type=tts_engine.media_type
     )
 
+_ALLOWED_AUDIO_EXTS = frozenset({".wav", ".webm", ".ogg", ".mp3", ".m4a"})
+
+
 @app.post("/api/voice/transcribe")
 async def process_voice_transcribe(
     file: UploadFile = File(...),
@@ -344,14 +354,15 @@ async def process_voice_transcribe(
     """
     temp_dir = os.path.join(os.getcwd(), "tmp")
     os.makedirs(temp_dir, exist_ok=True)
-    ext = os.path.splitext(file.filename)[1] if file.filename else ".wav"
-    if not ext:
-        ext = ".wav"
-    input_filepath = os.path.join(temp_dir, f"transcribe_{int(time.time())}{ext}")
-    
+    ext = (os.path.splitext(file.filename)[1] if file.filename else ".wav").lower()
+    if ext not in _ALLOWED_AUDIO_EXTS:
+        raise HTTPException(status_code=400, detail="Formato de áudio não permitido.")
+
+    input_filepath = os.path.join(temp_dir, f"transcribe_{int(time.time())}_{os.getpid()}{ext}")
+
     with open(input_filepath, "wb") as buffer:
         buffer.write(await file.read())
-        
+
     try:
         stt_engine = get_stt_engine()
         transcribed_text = stt_engine.transcribe_wav(input_filepath)
@@ -359,6 +370,12 @@ async def process_voice_transcribe(
     except Exception as e:
         logger.error(f"Erro no VOSK/Whisper: {e}")
         return {"text": ""}
+    finally:
+        if os.path.exists(input_filepath):
+            try:
+                os.remove(input_filepath)
+            except Exception:
+                pass
 
 from pydantic import BaseModel
 
@@ -505,11 +522,17 @@ app.include_router(whatsapp_router, prefix="/api/whatsapp")
 @app.get("/api/audio/{filename}")
 def get_audio(filename: str):
     """Endpoint para fornecer arquivos de áudio gerados pelo TTS para o hardware baixar."""
-    temp_dir = os.path.join(os.getcwd(), "tmp")
-    filepath = os.path.join(temp_dir, filename)
-    if not os.path.exists(filepath):
+    if not filename or "/" in filename or "\\" in filename or ".." in filename:
+        raise HTTPException(status_code=400, detail="Invalid filename")
+    ext = os.path.splitext(filename)[1].lower()
+    if ext not in {".wav", ".mp3", ".ogg"}:
+        raise HTTPException(status_code=400, detail="Invalid audio file type")
+    temp_dir = os.path.realpath(os.path.join(os.getcwd(), "tmp"))
+    filepath = os.path.realpath(os.path.join(temp_dir, filename))
+    if not filepath.startswith(temp_dir + os.sep) or not os.path.isfile(filepath):
         raise HTTPException(status_code=404, detail="Audio file not found")
-    return FileResponse(filepath, media_type="audio/wav")
+    media_type = "audio/mpeg" if ext == ".mp3" else "audio/ogg" if ext == ".ogg" else "audio/wav"
+    return FileResponse(filepath, media_type=media_type)
 
 # Montando a pasta estática do frontend na URL raiz (/)
 # ATENÇÃO: mount("/") deve ser o último para não sobrescrever as rotas /api/

@@ -11,8 +11,30 @@ def get_env_path() -> str:
     return ENV_PATH
 
 
+ALLOWED_ENV_KEYS = frozenset({
+    "SPOTIFY_CLIENT_ID",
+    "SPOTIFY_CLIENT_SECRET",
+    "GOOGLE_CLIENT_ID",
+    "GOOGLE_CLIENT_SECRET",
+    "PUBLIC_URL",
+    "GOOGLE_MAPS_API_KEY",
+})
+
+
 def set_env_var(key: str, value: str) -> bool:
-    """Atualiza ou adiciona uma variável no .env e no os.environ."""
+    """Atualiza ou adiciona uma variável permitida no .env e no os.environ (com proteção contra injeção)."""
+    key_upper = (key or "").strip().upper()
+    if key_upper not in ALLOWED_ENV_KEYS:
+        logger.warning(f"Bloqueada tentativa de gravar variável não permitida no .env: {key_upper!r}")
+        return False
+
+    if value is None:
+        value = ""
+    if "\n" in value or "\r" in value or "\x00" in value:
+        logger.warning(f"Bloqueada tentativa de injeção de quebra de linha no .env para {key_upper}")
+        return False
+    value = value.strip()
+
     if not os.path.exists(ENV_PATH):
         logger.error(f"Arquivo .env não encontrado em {ENV_PATH}")
         return False
@@ -24,7 +46,6 @@ def set_env_var(key: str, value: str) -> bool:
         logger.error(f"Erro ao ler .env: {e}")
         return False
 
-    key_upper = key.upper()
     pattern = re.compile(rf'^{re.escape(key_upper)}\s*=\s*.*', re.IGNORECASE)
     found = False
     new_lines = []
