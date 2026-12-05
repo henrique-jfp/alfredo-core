@@ -94,7 +94,7 @@ export function useWeather() {
           },
           hourly: fc.hourly.time.map((t: string, i: number) => ({
             dt: parseIsoToUnix(t),
-            time: new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
+            time: new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' }),
             date: t.split('T')[0],
             temp: Math.round(fc.hourly.temperature_2m[i]),
             feels_like: Math.round(fc.hourly.temperature_2m[i]), // fallback

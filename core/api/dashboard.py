@@ -16,6 +16,15 @@ from core.services.calendar_service import ensure_utc, to_local, now_utc, now_lo
 
 TZ = ZoneInfo("America/Sao_Paulo")
 
+
+def _to_brasilia_iso(dt: datetime | None) -> str | None:
+    """Converte datetime do banco (SQLite CURRENT_TIMESTAMP = UTC naive) para ISO-8601 em Brasília (-03:00)."""
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(TZ).isoformat()
+
 router = APIRouter(prefix="/api/dashboard", tags=["Dashboard"])
 
 class CommandPayload(BaseModel):
@@ -139,7 +148,7 @@ def get_dreams(limit: int = 50, db: Session = Depends(get_db)):
             "raw_text": d.raw_text,
             "themes": themes,
             "interpretation": d.interpretation,
-            "created_at": d.created_at.isoformat() if d.created_at else None
+            "created_at": _to_brasilia_iso(d.created_at)
         })
         
     return {
@@ -164,7 +173,7 @@ def get_history(limit: int = 15, db: Session = Depends(get_db)):
             "input_text": item.input_text,
             "output_text": item.output_text,
             "latency_ms": item.latency_ms,
-            "timestamp": item.timestamp.replace(tzinfo=timezone.utc).isoformat() if item.timestamp else None
+            "timestamp": _to_brasilia_iso(item.timestamp)
         } for item in history
     ]
 
@@ -339,7 +348,7 @@ def get_lists(db: Session = Depends(get_db)):
             "id": item.id,
             "content": item.content,
             "room_id": item.room_id,
-            "created_at": item.created_at.isoformat() if item.created_at else None
+            "created_at": _to_brasilia_iso(item.created_at)
         }
         if item.list_type.startswith("compras_"):
             specific_list_name = item.list_type.replace("compras_", "").replace("_", " ").title()
@@ -623,7 +632,7 @@ def get_locations(db: Session = Depends(get_db)):
             "latitude": loc.latitude,
             "longitude": loc.longitude,
             "icon": loc.icon,
-            "created_at": loc.created_at.isoformat() if loc.created_at else None
+            "created_at": _to_brasilia_iso(loc.created_at)
         } for loc in locations
     ]
 
@@ -667,7 +676,7 @@ def toggle_routine(routine_id: int, db: Session = Depends(get_db)):
 @router.get("/memories")
 def get_memories(db: Session = Depends(get_db)):
     memories = db.query(models.MemoryFact).order_by(models.MemoryFact.created_at.desc()).all()
-    return [{"id": m.id, "fact": m.fact, "room_id": m.room_id, "created_at": m.created_at.isoformat() if m.created_at else None} for m in memories]
+    return [{"id": m.id, "fact": m.fact, "room_id": m.room_id, "created_at": _to_brasilia_iso(m.created_at)} for m in memories]
 
 class MemoryCreate(BaseModel):
     fact: str

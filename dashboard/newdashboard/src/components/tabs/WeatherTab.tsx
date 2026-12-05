@@ -409,7 +409,7 @@ export function WeatherIconByCode({
 // ─── Helpers ───────────────────────────────────────────────────────────────
 
 function formatTime(ts: number): string {
-  return new Date(ts * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  return new Date(ts * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
 }
 
 function dayLabel(dateStr: string): string {

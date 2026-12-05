@@ -220,7 +220,7 @@ export function DreamsTab() {
                     <div className="flex items-start justify-between gap-4">
                       <div className="min-w-0">
                         <div className="text-[11px] font-mono text-[color:var(--text-tertiary)]">
-                          {new Date(dream.created_at).toLocaleString('pt-BR')}
+                          {new Date(dream.created_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}
                         </div>
                         <p className="mt-3 text-[14px] leading-relaxed text-[color:var(--text-primary)]">
                           {dream.interpretation}

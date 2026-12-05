@@ -25,6 +25,6 @@ if [ "$LOCAL" != "$REMOTE" ]; then
     
     # Reinicia o servidor
     echo "$(date): Reiniciando instâncias..."
-    bash start.sh
+    bash restart.sh
     echo "$(date): Deploy automático finalizado com sucesso."
 fi

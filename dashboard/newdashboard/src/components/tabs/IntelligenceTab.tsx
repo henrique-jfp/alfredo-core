@@ -212,7 +212,7 @@ export function IntelligenceTab() {
                         >
                           <div className="text-[14px] leading-relaxed text-[color:var(--text-primary)]">{mem.fact}</div>
                           <div className="mt-2 text-[11px] uppercase tracking-[0.16em] text-[color:var(--text-tertiary)]">
-                            {new Date(mem.created_at).toLocaleDateString('pt-BR')}
+                            {new Date(mem.created_at).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}
                           </div>
                         </button>
                       )}

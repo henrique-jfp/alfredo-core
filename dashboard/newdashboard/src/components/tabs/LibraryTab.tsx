@@ -331,7 +331,7 @@ export function LibraryTab() {
             <div className="flex w-full flex-col gap-5 md:w-64 shrink-0 border-r border-white/5 md:pr-5">
               <div className="flex flex-col gap-1 text-[13px] text-[color:var(--text-secondary)]">
                 <p><strong>Autor:</strong> {selectedBook.author || 'Desconhecido'}</p>
-                <p><strong>Adicionado:</strong> {new Date(selectedBook.added_at).toLocaleDateString('pt-BR')}</p>
+                <p><strong>Adicionado:</strong> {new Date(selectedBook.added_at).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}</p>
                 <p><strong>Formato:</strong> {selectedBook.format.toUpperCase()}</p>
               </div>
 
