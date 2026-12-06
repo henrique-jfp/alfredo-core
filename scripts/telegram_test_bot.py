@@ -13,9 +13,9 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 logger = logging.getLogger("alfredo.tgbot")
 
 # ====== CONFIG ======
-TELEGRAM_TOKEN = "8143006820:AAH6trfj9elf90mzLufR8B4y6jxJzvaj6T8"
-ALFREDO_URL = "http://192.168.0.56:10001"
-ALFREDO_TOKEN = "secret-token-123"
+TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "")
+ALFREDO_URL = os.getenv("ALFREDO_URL", "http://127.0.0.1:10001")
+ALFREDO_TOKEN = os.getenv("ALFREDO_TOKEN", "")
 DEVICE_ID = "telegram-bot"
 ROOM_ID = "ROOM_LIVING"
 # ====================

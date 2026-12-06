@@ -3,6 +3,7 @@ import re
 import time
 import uuid
 import base64
+import ipaddress
 import logging
 import subprocess
 import asyncio
@@ -389,9 +390,28 @@ async def _process_webhook_command(
         db.close()
 
 
+def _is_local_or_docker_client(request: Request) -> bool:
+    """Aceita webhook apenas da rede local/Docker (Evolution API local) — bloqueia POSTs externos."""
+    # Se veio pela borda da Cloudflare (internet pública), rejeita
+    if request.headers.get("cf-connecting-ip"):
+        return False
+    host = request.client.host if request.client else ""
+    if not host:
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+        return ip.is_loopback or ip.is_private
+    except ValueError:
+        return host in ("localhost",)
+
+
 @router.post("/webhook")
 async def evolution_webhook(request: Request, background_tasks: BackgroundTasks):
-    """Recebe eventos MESSAGES_UPSERT exclusivamente da instância alfredo_core."""
+    """Recebe eventos MESSAGES_UPSERT exclusivamente da instância alfredo_core (somente rede local/Docker)."""
+    if not _is_local_or_docker_client(request):
+        logger.warning(f"[WA Webhook] Rejeitando webhook externo de {request.client.host if request.client else 'unknown'}")
+        raise HTTPException(status_code=403, detail="Forbidden")
+
     try:
         body = await request.json()
     except Exception:

@@ -13,6 +13,7 @@ export default defineConfig(() => {
     },
     build: {
       outDir: path.resolve(__dirname, '..', 'frontend'),
+      emptyOutDir: true,
     },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
