@@ -874,3 +874,40 @@ def get_ai_metrics(db: Session = Depends(get_db)):
         "estimated_savings_usd": round(estimated_savings_usd, 4),
         "keys": keys_data
     }
+
+
+class VoicePreviewPayload(BaseModel):
+    voice: str = "pt-BR-FranciscaNeural"
+    assistant_name: str = "Alfredo"
+
+
+_ALLOWED_PREVIEW_VOICES = frozenset({
+    "pt-BR-FranciscaNeural",
+    "pt-BR-AntonioNeural",
+    "pt-BR-ThalitaNeural",
+})
+
+
+@router.post("/voice/preview")
+async def preview_assistant_voice(payload: VoicePreviewPayload):
+    """Sintetiza em memória uma prévia curta da voz selecionada (MP3 via Edge-TTS)."""
+    from fastapi.responses import Response
+    import edge_tts
+
+    voice = payload.voice.strip() if payload.voice else "pt-BR-FranciscaNeural"
+    if voice not in _ALLOWED_PREVIEW_VOICES:
+        voice = "pt-BR-FranciscaNeural"
+
+    name = (payload.assistant_name or "Alfredo").strip()[:30]
+    sample_text = f"Olá! Eu sou o {name}, seu assistente residencial. Esta é uma prévia da minha voz."
+
+    chunks = bytearray()
+    communicate = edge_tts.Communicate(sample_text, voice, rate="+15%")
+    async for chunk in communicate.stream():
+        if chunk["type"] == "audio":
+            chunks.extend(chunk["data"])
+
+    if not chunks:
+        raise HTTPException(status_code=502, detail="Falha ao sintetizar prévia de voz.")
+
+    return Response(content=bytes(chunks), media_type="audio/mpeg")

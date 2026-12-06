@@ -226,6 +226,39 @@ class ListSkill(Skill):
                 "list_content": names,
                 "direct_response": f"Na sua lista de {list_type} tem: {text}."
             }
+
+        elif action == "send":
+            items_db = db.query(models.ListItem).filter(
+                models.ListItem.list_type == list_type
+            ).all()
+            if not items_db:
+                return {
+                    "list_content": [],
+                    "direct_response": f"Sua lista de {list_type} está vazia, nada para enviar."
+                }
+            friendly_name = list_type.replace("compras_", "compras — ").replace("_", " ")
+            icon = "📝" if list_type == "tarefas" else "🛒"
+            bullets = "\n".join(f"• {i.content}" for i in items_db)
+            wa_msg = f"{icon} *Lista de {friendly_name}*\n\n{bullets}"
+            try:
+                from core.services import whatsapp_notifier as wa
+                sent = wa.send_to_residents(db, wa_msg, category="lists")
+                if sent > 0:
+                    return {
+                        "status": "success",
+                        "sent_count": sent,
+                        "direct_response": f"Enviei a lista de {friendly_name} no WhatsApp para {sent} morador{'es' if sent > 1 else ''}.",
+                    }
+                return {
+                    "status": "no_recipients",
+                    "direct_response": "Nenhum morador está com notificações de listas ativadas no WhatsApp.",
+                }
+            except Exception as e:
+                logger.error(f"Erro ao enviar lista no WhatsApp: {e}")
+                return {
+                    "status": "error",
+                    "direct_response": "Não consegui enviar a lista pelo WhatsApp agora.",
+                }
             
         elif action == "remove":
             item_name = kwargs.get("item", "").strip()

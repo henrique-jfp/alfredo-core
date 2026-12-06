@@ -19,6 +19,7 @@ export function SettingsTab() {
   const [isSaving, setIsSaving] = useState(false);
   const [isSwitchingWake, setIsSwitchingWake] = useState(false);
   const [isSwitchingTheme, setIsSwitchingTheme] = useState(false);
+  const [isPreviewingVoice, setIsPreviewingVoice] = useState(false);
 
   const [locations, setLocations] = useState<Location[]>([]);
   const [locationsLoading, setLocationsLoading] = useState(true);
@@ -49,6 +50,39 @@ export function SettingsTab() {
 
   const handleChange = (key: string, value: string) => {
     setSettings((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const handlePreviewVoice = async () => {
+    if (isPreviewingVoice) return;
+    setIsPreviewingVoice(true);
+    try {
+      const voice = settings.assistant_voice || 'pt-BR-FranciscaNeural';
+      const assistantName = settings.assistant_name || 'Alfredo';
+      const res = await fetch('/api/dashboard/voice/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ voice, assistant_name: assistantName }),
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      audio.onended = () => {
+        URL.revokeObjectURL(url);
+        setIsPreviewingVoice(false);
+      };
+      audio.onerror = () => {
+        URL.revokeObjectURL(url);
+        setIsPreviewingVoice(false);
+      };
+      await audio.play();
+    } catch (e) {
+      console.error('Erro ao ouvir prévia:', e);
+      toast('error', 'Erro na prévia de voz', e instanceof Error ? e.message : 'Tente novamente.');
+      setIsPreviewingVoice(false);
+    }
   };
 
   const handleSave = async () => {
@@ -276,8 +310,13 @@ export function SettingsTab() {
                 </select>
               </div>
               <div className="flex gap-2 pt-2">
-                <button className="alfredo-pill flex-1 justify-center border-white/10 bg-white/[0.03] text-[color:var(--text-primary)]">
-                  Ouvir prévia
+                <button
+                  type="button"
+                  onClick={handlePreviewVoice}
+                  disabled={isPreviewingVoice}
+                  className="alfredo-pill flex-1 justify-center border-white/10 bg-white/[0.03] text-[color:var(--text-primary)] hover:border-brass-500/40 hover:bg-white/[0.06] cursor-pointer disabled:cursor-wait disabled:opacity-60"
+                >
+                  {isPreviewingVoice ? 'Reproduzindo...' : 'Ouvir prévia'}
                 </button>
                 <button
                   onClick={handleSave}

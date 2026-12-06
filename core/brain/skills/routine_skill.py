@@ -17,7 +17,7 @@ _DIAS_SEMANA = {
 }
 
 # Trigger types que o scheduler atual suporta nativamente
-_TRIGGERS_SUPORTADOS = {"time"}
+_TRIGGERS_SUPORTADOS = {"time", "sunset_offset"}
 
 def _mapear_dias(recurrence: List[str]) -> str:
     """Converte lista de nomes de dias para string CSV no formato do scheduler.

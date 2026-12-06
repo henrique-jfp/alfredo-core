@@ -57,10 +57,10 @@ class SchedulerManager:
                         if next_event_wakeup is None or wake_time < next_event_wakeup:
                             next_event_wakeup = wake_time
             
-            # Tem rotinas ativas baseadas em horário?
+            # Tem rotinas ativas baseadas em horário ou pôr do sol?
             has_routines = db.query(models.Routine).filter(
-                models.Routine.is_active == True, 
-                models.Routine.trigger_type == "time"
+                models.Routine.is_active == True,
+                models.Routine.trigger_type.in_(["time", "sunset_offset"])
             ).first() is not None
             
             return next_timer, next_event_wakeup, has_routines
@@ -346,6 +346,21 @@ class SchedulerManager:
                         except Exception as e:
                             logger.error(f"Erro ao enviar evento para {device.device_id}: {e}")
 
+                    # Envia lembrete proativo no WhatsApp para moradores com notify_calendar=True
+                    try:
+                        from core.services import whatsapp_notifier as wa
+                        time_label = self._format_reminder_time(r)
+                        wa_msg = (
+                            f"📅 *Lembrete de Agenda — Alfredo OS*\n"
+                            f"*{event.title}*\n"
+                            f"🕒 {local_time.strftime('%d/%m às %H:%M')} ({time_label})"
+                        )
+                        sent_wa = await asyncio.to_thread(wa.send_to_residents, db, wa_msg, "calendar")
+                        if sent_wa:
+                            logger.info(f"Lembrete de evento '{event.title}' enviado via WhatsApp para {sent_wa} morador(es)")
+                    except Exception as e:
+                        logger.warning(f"Falha ao enviar lembrete de agenda no WhatsApp: {e}")
+
                     notified_list.append(r)
                     event.notified = ",".join(str(n) for n in sorted(notified_list))
                     db.commit()
@@ -366,35 +381,117 @@ class SchedulerManager:
         finally:
             db.close()
 
+    @staticmethod
+    def _parse_offset_minutes(raw: str) -> int:
+        """Converte strings de offset como '-15m', '+30m', '-1h', '-1h30m', '0' em minutos."""
+        import re
+        s = (raw or "").strip().lower().replace(" ", "")
+        if not s:
+            return 0
+        sign = -1 if s.startswith("-") else 1
+        s = s.lstrip("+-")
+        total = 0
+        m_h = re.search(r"(\d+)h", s)
+        m_m = re.search(r"(\d+)m", s)
+        if m_h:
+            total += int(m_h.group(1)) * 60
+        if m_m:
+            total += int(m_m.group(1))
+        if not m_h and not m_m:
+            digits = re.sub(r"\D", "", s)
+            if digits:
+                total = int(digits)
+        return sign * total
+
+    def _fetch_today_sunset_sync(self, lat: float, lon: float) -> datetime | None:
+        """Busca o horário do pôr do sol de hoje via Open-Meteo (timezone America/Sao_Paulo)."""
+        import requests
+        url = (
+            f"https://api.open-meteo.com/v1/forecast?"
+            f"latitude={lat}&longitude={lon}&daily=sunset&timezone=America/Sao_Paulo&forecast_days=1"
+        )
+        resp = requests.get(url, timeout=8)
+        resp.raise_for_status()
+        data = resp.json()
+        sunsets = (data.get("daily") or {}).get("sunset") or []
+        if not sunsets:
+            return None
+        # Formato: "2026-12-06T18:32"
+        dt = datetime.fromisoformat(sunsets[0])
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=TZ)
+        return dt
+
+    async def _get_today_sunset(self, db: Session, now_local_dt: datetime) -> datetime | None:
+        today_key = now_local_dt.strftime("%Y-%m-%d")
+        cache = getattr(self, "_sunset_cache", None)
+        if cache and cache[0] == today_key:
+            return cache[1]
+
+        lat, lon = -22.9068, -43.1729  # Padrão Rio de Janeiro
+        try:
+            home_loc = db.query(models.Location).filter(models.Location.name.ilike("%casa%")).first()
+            if not home_loc:
+                home_loc = db.query(models.Location).first()
+            if home_loc and home_loc.latitude and home_loc.longitude:
+                lat = float(str(home_loc.latitude).replace(",", "."))
+                lon = float(str(home_loc.longitude).replace(",", "."))
+        except Exception:
+            pass
+
+        try:
+            sunset_dt = await asyncio.to_thread(self._fetch_today_sunset_sync, lat, lon)
+            if sunset_dt:
+                self._sunset_cache = (today_key, sunset_dt)
+                logger.info(f"Pôr do sol de hoje ({today_key}) em cache: {sunset_dt.strftime('%H:%M')}")
+            return sunset_dt
+        except Exception as e:
+            logger.warning(f"Falha ao obter horário do pôr do sol: {e}")
+            return None
+
     async def _check_routines(self):
         db: Session = SessionLocal()
         try:
-            now = datetime.now() # Usa timezone local para comparar com HH:MM do usuário
+            now = datetime.now(TZ)  # Horário de Brasília
             current_time_str = now.strftime("%H:%M")
-            current_day_str = now.strftime("%w") # 0=Sunday, 6=Saturday
-            
-            routines = db.query(models.Routine).filter(
+            current_day_str = now.strftime("%w")  # 0=Sunday, 6=Saturday
+
+            time_routines = db.query(models.Routine).filter(
                 models.Routine.is_active == True,
                 models.Routine.trigger_type == "time",
                 models.Routine.trigger_value == current_time_str
             ).all()
-            
+
+            sunset_routines = db.query(models.Routine).filter(
+                models.Routine.is_active == True,
+                models.Routine.trigger_type == "sunset_offset"
+            ).all()
+
+            due_routines = list(time_routines)
+            if sunset_routines:
+                sunset_dt = await self._get_today_sunset(db, now)
+                if sunset_dt:
+                    for sr in sunset_routines:
+                        offset_min = self._parse_offset_minutes(sr.trigger_value)
+                        target_dt = sunset_dt + timedelta(minutes=offset_min)
+                        if target_dt.strftime("%H:%M") == current_time_str:
+                            due_routines.append(sr)
+
             has_updates = False
-            import asyncio
-            for routine in routines:
+            for routine in due_routines:
                 days_list = routine.days_of_week.split(",") if routine.days_of_week else ["0","1","2","3","4","5","6"]
                 if current_day_str not in days_list:
                     continue
 
                 if routine.last_run and routine.last_run.date() == now.date():
                     continue
-                    
-                routine.last_run = now
+
+                routine.last_run = now.replace(tzinfo=None)
                 has_updates = True
-                
+
                 # Despacha para execução sem travar o loop de check
                 asyncio.create_task(execute_routine_now(routine.id))
-                
+
             if has_updates:
                 db.commit()
         except Exception as e:

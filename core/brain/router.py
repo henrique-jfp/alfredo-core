@@ -28,6 +28,7 @@ from core.brain.skills.smart_home_skill import SmartHomeSkill
 from core.brain.skills.book_reading_skill import BookReadingSkill
 from core.brain.skills.web_search_skill import WebSearchSkill
 from core.brain.skills.ambience_skill import AmbienceSkill
+from core.brain.skills.announce_skill import AnnounceSkill
 from core.services.key_manager import (
     next_gemini_key, next_groq_key,
     mark_gemini_cooldown, mark_groq_cooldown,
@@ -67,7 +68,8 @@ class AgentRouter:
             "manage_book_reading": BookReadingSkill(),
             "web_search": WebSearchSkill(),
             "set_ambient": AmbienceSkill(),
-            "stop_ambient": AmbienceSkill()
+            "stop_ambient": AmbienceSkill(),
+            "announce_message": AnnounceSkill()
         }
         # Groq client será criado sob demanda com a chave selecionada
         self._groq_client_cache = {}
@@ -104,11 +106,11 @@ class AgentRouter:
                     },
                     {
                         "name": "manage_list",
-                        "description": "GERENCIAR LISTAS: use esta ferramenta OBRIGATORIAMENTE para adicionar, ler, remover, limpar ou enviar via Telegram itens em listas de 'compras' ou 'tarefas'. NÃO responda como texto — execute a ferramenta.",
+                        "description": "GERENCIAR LISTAS: use esta ferramenta OBRIGATORIAMENTE para adicionar, ler, remover, limpar ou enviar via WhatsApp itens em listas de 'compras' ou 'tarefas'. NÃO responda como texto — execute a ferramenta.",
                         "parameters": {
                             "type": "object",
                             "properties": {
-                                "action": {"type": "string", "description": "Ação a realizar: 'add' (adicionar itens), 'read' (ler lista), 'remove' (remover/apagar itens), 'clear' (esvaziar/apagar TODA a lista)"},
+                                "action": {"type": "string", "description": "Ação a realizar: 'add' (adicionar itens), 'read' (ler lista), 'remove' (remover/apagar itens), 'clear' (esvaziar/apagar TODA a lista), 'send' (enviar lista formatada no WhatsApp dos moradores)"},
                                 "list_type": {
                                     "type": "string",
                                     "description": "O tipo de lista. Se for tarefa, use 'tarefas'. Se for compras gerais/despensa, use 'compras'. Se for uma lista de compras específica (ex: churrasco, mercado, shopping), use 'compras_nome' (ex: 'compras_churrasco', 'compras_shopping'). Não invente outras categorias (como 'lembretes')."
@@ -357,8 +359,7 @@ class AgentRouter:
                                     "description": (
                                         "Tipo de gatilho da rotina:\n"
                                         "- 'time': horário fixo (ex: '07:00', '18:30'). Suportado pelo sistema.\n"
-                                        "- 'sunset_offset': offset do pôr do sol (ex: '-15m' = 15 minutos antes). "
-                                        "ATENÇÃO: este tipo PODE NÃO estar implementado no scheduler. Avise o usuário se não for suportado.\n"
+                                        "- 'sunset_offset': offset do pôr do sol (ex: '-15m' = 15 minutos antes, '+30m' = 30 min depois). Suportado pelo sistema.\n"
                                         "- 'temperature_threshold': gatilho por temperatura (ex: '>30C'). "
                                         "ATENÇÃO: este tipo PODE NÃO estar implementado no scheduler. Avise o usuário se não for suportado.\n"
                                         "PADRÃO: 'time' se o usuário mencionar horário."
@@ -560,6 +561,33 @@ class AgentRouter:
                         }
                     },
                     {
+                        "name": "announce_message",
+                        "description": (
+                            "INTERCOMUNICADOR / ANÚNCIO NOS ALTO-FALANTES DA CASA: use esta ferramenta "
+                            "SEMPRE que o usuário pedir para avisar, anunciar, dar um recado ou falar algo "
+                            "no alto-falante de um cômodo ou da casa toda (especialmente via WhatsApp para a sala). "
+                            "EXEMPLOS:\n"
+                            "- 'Avisa na sala que estou chegando em 10 minutos'\n"
+                            "- 'Fala na sala que o almoço está pronto'\n"
+                            "- 'Anuncia na casa toda que vamos sair agora'\n"
+                            "- 'Manda um recado na sala: desliga a TV e vem jantar'"
+                        ),
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "message": {
+                                    "type": "string",
+                                    "description": "O texto exato do recado a ser falado no alto-falante."
+                                },
+                                "target_room": {
+                                    "type": "string",
+                                    "description": "Cômodo alvo (ex: 'sala', 'quarto', 'cozinha') ou 'all' para a casa toda. Se omitido, usa 'all'."
+                                }
+                            },
+                            "required": ["message"]
+                        }
+                    },
+                    {
                         "name": "web_search",
                         "description": (
                             "PESQUISAR NA WEB: use esta ferramenta OBRIGATORIAMENTE para perguntas "
@@ -735,6 +763,11 @@ class AgentRouter:
             "som de", "barulho de", "ambiente",
             "som ambiente", "som de fundo", "música de fundo",
             "liga o som", "desliga o som", "para o som",
+            # Intercomunicador / anúncios
+            "avisa na", "avise na", "avisar na", "avisa no", "avise no",
+            "fala na", "fale na", "fala no", "fale no",
+            "anuncia", "anuncie", "anunciar", "intercomunicador", "recado",
+            "manda a lista", "mande a lista", "envia a lista", "envie a lista",
         ]
         
         text_lower = text.lower().strip()
