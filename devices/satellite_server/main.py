@@ -126,6 +126,9 @@ class AudioConfig:
     oww_threshold: float = field(
         default_factory=lambda: float(os.getenv("ALFREDO_OWW_THRESHOLD", "0.4"))
     )
+    alexa_threshold: float = field(
+        default_factory=lambda: float(os.getenv("ALFREDO_ALEXA_THRESHOLD", "0.45"))
+    )
 
     # Ganho de software aplicado ANTES do OWW/VAD (não afeta gravação enviada).
     # Ajuda quando o usuário está distante do microfone (sofá x TV).
@@ -1174,7 +1177,7 @@ def _audio_processing_worker() -> None:
                 for mdl_name, score in prediction.items():
                     # Alexa (alexa_v0.1) trabalha bem em ~0.45; o modelo customizado alfredo.onnx usa cfg.oww_threshold (ex: 0.88)
                     mdl_threshold = (
-                        float(os.getenv("ALFREDO_ALEXA_THRESHOLD", "0.45"))
+                        cfg.alexa_threshold
                         if "alexa" in mdl_name.lower()
                         else cfg.oww_threshold
                     )
