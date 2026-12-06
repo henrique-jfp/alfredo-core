@@ -1172,7 +1172,13 @@ def _audio_processing_worker() -> None:
 
             if prediction:
                 for mdl_name, score in prediction.items():
-                    if score >= cfg.oww_threshold:
+                    # Alexa (alexa_v0.1) trabalha bem em ~0.45; o modelo customizado alfredo.onnx usa cfg.oww_threshold (ex: 0.88)
+                    mdl_threshold = (
+                        float(os.getenv("ALFREDO_ALEXA_THRESHOLD", "0.45"))
+                        if "alexa" in mdl_name.lower()
+                        else cfg.oww_threshold
+                    )
+                    if score >= mdl_threshold:
                         current_time = time.time()
                         last_wake_time = getattr(s, 'last_wake_time', 0)
                         if (current_time - last_wake_time) > MIN_MUTE_COOLDOWN:
@@ -1344,7 +1350,7 @@ def _process_recording_chunk(bytes_data: bytes) -> None:
     if s.has_spoken and s.silence_frames > max_silence:
         log.info("⏹️ Silêncio detectado. Fim da gravação.")
         _finish_recording()
-    elif not s.has_spoken and total_frames > timeout_frames:
+    elif not s.has_spoken and live_frames > timeout_frames:
         if s.session_mode:
             s.set_session_mode(False)
             log.info("⏳ Ninguém respondeu. Saindo do modo mãos-livres.")
@@ -1361,7 +1367,7 @@ def _start_recording() -> None:
     s = STATE
     s.is_recording = True
     s.recording_buffer = bytearray(s.dashcam_buffer)
-    s.live_recording_bytes = len(s.dashcam_buffer)
+    s.live_recording_bytes = 0
     s.vad_speech_frames = 0
     s.accumulated_vosk_text = ""
 
