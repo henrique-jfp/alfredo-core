@@ -287,10 +287,11 @@ async def process_audio_pipeline(
             # Evita falsos positivos da TV em satélites físicos. Não se aplica ao microfone
             # push-to-talk do dashboard nem quando há sessão interativa mãos-livres ativa.
             if device_id != "dashboard-virtual-mic" and not _has_wake_word(transcribed_text):
-                from datetime import datetime, timezone
+                from datetime import datetime, timedelta, timezone
+                session_cutoff = datetime.now(timezone.utc) - timedelta(minutes=15)
                 has_active_session = db.query(models.SessionState).filter(
                     models.SessionState.room_id == room_id,
-                    models.SessionState.expires_at > datetime.now(timezone.utc),
+                    models.SessionState.updated_at >= session_cutoff,
                 ).first() is not None
                 if not has_active_session:
                     logger.info(

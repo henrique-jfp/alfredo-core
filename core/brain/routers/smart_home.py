@@ -215,12 +215,17 @@ def _parse_smart_home(text: str) -> list[dict] | None:
     # Remove prefixos de wake-word ("alexa", "alex", "alfredo", etc.)
     text = re.sub(r"^(alexa?|alfredo?|ok google|hey google|ei google)\b[,.]?\s*", "", text)
 
-    # Verifica complexidade: se tem vários cômodos na mesma frase, delega pro LLM
+    # Verifica complexidade: se tem vários cômodos na mesma frase, delega pro LLM.
+    # _ROOM_MAP já está ordenado do nome mais longo para o mais curto, então removemos
+    # os spans já casados para evitar que "quarto da laura" também case "quarto"
+    # (ROOM_BEDROOM_MASTER) ou que "sala de jantar" também case "sala".
     found_rooms = set()
+    remaining_for_rooms = text
     for names, r_id, pref in _ROOM_MAP:
-        for name in names:
-            if _has_word(text, name):
+        for name in sorted(names, key=len, reverse=True):
+            if _has_word(remaining_for_rooms, name):
                 found_rooms.add(r_id)
+                remaining_for_rooms = re.sub(rf"\b{re.escape(name)}\b", " ", remaining_for_rooms)
                 break
     if len(found_rooms) > 1:
         return None  # Múltiplos cômodos → LLM
