@@ -24,8 +24,6 @@ interface Room {
   devices: Device[];
 }
 
-const BRIGHTNESS_PRESETS = [10, 25, 50, 75, 100];
-
 const COLOR_PRESETS = [
   { name: 'Quente', kelvin: 2700, swatch: '#ffbe76' },
   { name: 'Neutra', kelvin: 4000, swatch: '#fff5e4' },
@@ -81,10 +79,14 @@ export function DevicesTab() {
         const next = { ...prev };
         for (const room of data) {
           for (const dev of room.devices) {
-            if (dev.entity_id.startsWith('light.') && typeof dev.brightnessPct === 'number') {
-              next[dev.entity_id] = Math.max(1, Math.min(100, dev.brightnessPct));
-            } else if (dev.entity_id.startsWith('light.') && next[dev.entity_id] === undefined) {
-              next[dev.entity_id] = 100;
+            if (dev.entity_id.startsWith('light.')) {
+              if (dev.state === 'off') {
+                next[dev.entity_id] = 0;
+              } else if (typeof dev.brightnessPct === 'number') {
+                next[dev.entity_id] = Math.max(0, Math.min(100, dev.brightnessPct));
+              } else if (next[dev.entity_id] === undefined) {
+                next[dev.entity_id] = 100;
+              }
             }
           }
         }
@@ -170,7 +172,11 @@ export function DevicesTab() {
   };
 
   const handleSetLightColor = async (device: Device, rgb: [number, number, number]) => {
-    const pct = brightnessMap[device.entity_id] ?? 100;
+    const rawPct = brightnessMap[device.entity_id] ?? 100;
+    const pct = rawPct > 0 ? rawPct : 100;
+    if (rawPct === 0) {
+      setBrightnessMap((prev) => ({ ...prev, [device.entity_id]: 100 }));
+    }
     setCustomHexMap((prev) => ({ ...prev, [device.entity_id]: rgbToHex(rgb) }));
     setActionInProgress(`${device.entity_id}_color`);
     try {
@@ -191,7 +197,11 @@ export function DevicesTab() {
   };
 
   const handleSetLightColorTemp = async (device: Device, kelvin: number) => {
-    const pct = brightnessMap[device.entity_id] ?? 100;
+    const rawPct = brightnessMap[device.entity_id] ?? 100;
+    const pct = rawPct > 0 ? rawPct : 100;
+    if (rawPct === 0) {
+      setBrightnessMap((prev) => ({ ...prev, [device.entity_id]: 100 }));
+    }
     setActionInProgress(`${device.entity_id}_temp`);
     try {
       await fetch('/api/smart-home/offline', {
@@ -341,53 +351,58 @@ export function DevicesTab() {
                   </div>
 
                   {!isUnavailable && (() => {
-                    const currentPct = brightnessMap[dev.entity_id] ?? dev.brightnessPct ?? 100;
+                    const currentPct = brightnessMap[dev.entity_id] ?? (dev.state === 'off' ? 0 : dev.brightnessPct ?? 100);
                     const currentHex = customHexMap[dev.entity_id] ?? rgbToHex(dev.rgbColor);
+                    const activeAccentColor =
+                      dev.colorMode === 'color_temp'
+                        ? (dev.colorTempKelvin ?? 4000) <= 3200
+                          ? '#ffbe76'
+                          : (dev.colorTempKelvin ?? 4000) >= 5200
+                          ? '#a8d8ff'
+                          : '#fff3db'
+                        : currentHex;
                     return (
                       <div className="space-y-3 pt-1">
-                        {/* Força / Brilho (vale para quente, neutra, fria e todas as cores) */}
-                        <div className="space-y-2">
+                        {/* Paleta contínua de força 0% a 100% (vale para quente, neutra, fria e todas as cores) */}
+                        <div className="space-y-1.5">
                           <div className="flex items-center justify-between text-[11px]">
                             <span className="inline-flex items-center gap-1.5 text-zinc-400">
                               <Sun className="h-3.5 w-3.5 text-brass-400/80" />
                               Força / Brilho
                             </span>
-                            <span className="font-mono font-semibold text-brass-300">{currentPct}%</span>
+                            <span className="font-mono font-semibold text-brass-300">
+                              {currentPct === 0 ? '0% · Apagada' : `${currentPct}%`}
+                            </span>
                           </div>
-                          <input
-                            type="range"
-                            min={1}
-                            max={100}
-                            step={1}
-                            value={currentPct}
-                            onChange={(e) => {
-                              const val = Number(e.target.value);
-                              setBrightnessMap((prev) => ({ ...prev, [dev.entity_id]: val }));
-                            }}
-                            onMouseUp={(e) => handleSetLightBrightness(dev, Number((e.target as HTMLInputElement).value))}
-                            onTouchEnd={(e) => handleSetLightBrightness(dev, Number((e.target as HTMLInputElement).value))}
-                            onKeyUp={(e) => handleSetLightBrightness(dev, Number((e.target as HTMLInputElement).value))}
-                            className="w-full accent-amber-400 cursor-pointer h-1.5 rounded-lg bg-white/10"
-                            aria-label="Porcentagem de força da luz"
-                          />
-                          <div className="grid grid-cols-5 gap-1.5">
-                            {BRIGHTNESS_PRESETS.map((pct) => {
-                              const active = Math.abs(currentPct - pct) <= 2;
-                              return (
-                                <button
-                                  key={pct}
-                                  onClick={() => handleSetLightBrightness(dev, pct)}
-                                  className={cn(
-                                    'rounded-lg border py-1.5 text-[11px] font-mono transition active:scale-95',
-                                    active
-                                      ? 'border-brass-400/60 bg-brass-500/20 text-brass-200 font-semibold'
-                                      : 'border-white/[0.06] bg-white/[0.03] text-zinc-300 hover:border-brass-400/35 hover:text-brass-300'
-                                  )}
-                                >
-                                  {pct}%
-                                </button>
-                              );
-                            })}
+                          <div className="relative h-9 w-full overflow-hidden rounded-xl border border-white/10 bg-zinc-950/80 select-none">
+                            <div
+                              className="pointer-events-none absolute inset-y-0 left-0 transition-[width] duration-75"
+                              style={{
+                                width: `${currentPct}%`,
+                                background: `linear-gradient(90deg, rgba(255,255,255,0.12) 0%, ${activeAccentColor}cc 100%)`,
+                              }}
+                            />
+                            <div className="pointer-events-none absolute inset-0 flex items-center justify-between px-3 text-[10px] font-mono text-white/70">
+                              <span>0%</span>
+                              <span>50%</span>
+                              <span>100%</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              step={1}
+                              value={currentPct}
+                              onChange={(e) => {
+                                const val = Number(e.target.value);
+                                setBrightnessMap((prev) => ({ ...prev, [dev.entity_id]: val }));
+                              }}
+                              onMouseUp={(e) => handleSetLightBrightness(dev, Number((e.target as HTMLInputElement).value))}
+                              onTouchEnd={(e) => handleSetLightBrightness(dev, Number((e.target as HTMLInputElement).value))}
+                              onKeyUp={(e) => handleSetLightBrightness(dev, Number((e.target as HTMLInputElement).value))}
+                              className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                              aria-label="Paleta de porcentagem de força da luz de 0 a 100%"
+                            />
                           </div>
                         </div>
 
