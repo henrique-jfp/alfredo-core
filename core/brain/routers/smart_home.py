@@ -66,6 +66,15 @@ _ACTIONS_ON = frozenset({
     "ascende", "ascenda", "ascender", "abrir", "abre", "abra", "coloca", "colocar",
     "coloque", "bota", "bote", "botar", "poe", "ponha", "por",
 })
+_ACTIONS_ADJUST = frozenset({
+    "deixa", "deixe", "deixar", "muda", "mude", "mudar", "troca", "troque", "trocar",
+    "altera", "altere", "alterar", "ajusta", "ajuste", "ajustar",
+    "define", "defina", "definir", "seta", "sete", "setar",
+    "aumenta", "aumente", "aumentar", "sobe", "suba", "subir",
+    "diminui", "diminua", "diminuir", "baixa", "baixe", "baixar",
+    "abaixa", "abaixe", "abaixar", "reduz", "reduza", "reduzir",
+    "clareia", "clareie", "clarear", "escurece", "escureca", "escurecer",
+})
 _ACTIONS_OFF = frozenset({
     "desliga", "desligue", "desligar", "apaga", "apague", "apagar",
     "desativa", "desative", "desativar", "fecha", "feche", "fechar",
@@ -78,6 +87,9 @@ _ACTIONS_TOGGLE = frozenset({"alterna", "alternar"})
 _WORDS_LIGHT = frozenset({
     "luz", "luzes", "lampada", "lampadas", "luminaria", "luminarias",
     "iluminacao", "abajur",
+})
+_WORDS_BRIGHTNESS = frozenset({
+    "brilho", "forca", "intensidade", "potencia", "luminosidade", "claridade",
 })
 _WORDS_FAN = frozenset({
     "ventilador", "ventiladores", "ventoinha", "ventoinhas",
@@ -98,26 +110,129 @@ _SPEED_WORDS = {
     "6": "6", "seis": "6", "maxima": "6", "maximo": "6", "turbo": "6",
 }
 
-# Mapa de cores faladas → RGB (para lâmpada do escritório)
-_COLOR_MAP = {
-    "azul": [0, 0, 255],
-    "vermelho": [255, 0, 0],
-    "vermelha": [255, 0, 0],
-    "verde": [0, 255, 0],
-    "amarelo": [255, 255, 0],
-    "amarela": [255, 255, 0],
-    "roxo": [128, 0, 128],
-    "roxa": [128, 0, 128],
-    "rosa": [255, 105, 180],
-    "laranja": [255, 165, 0],
-    "branco": [255, 255, 255],
-    "branca": [255, 255, 255],
-    "quente": [255, 180, 100],
-    "frio": [200, 220, 255],
-    "fria": [200, 220, 255],
-    "ciano": [0, 255, 255],
+# Mapa de temperatura de cor (branco quente / neutro / frio) → Kelvin
+# Ordenado do mais específico para o mais genérico (usa modo CCT nativo da lâmpada)
+_COLOR_TEMP_MAP: list[tuple[str, int]] = [
+    ("branco quente", 2700),
+    ("branca quente", 2700),
+    ("luz quente", 2700),
+    ("branco neutro", 4000),
+    ("branca neutra", 4000),
+    ("luz neutra", 4000),
+    ("luz do dia", 4500),
+    ("branco frio", 6500),
+    ("branca fria", 6500),
+    ("branco gelo", 6500),
+    ("luz fria", 6500),
+    ("aconchegante", 2700),
+    ("amarelada", 2700),
+    ("amarelado", 2700),
+    ("quente", 2700),
+    ("morna", 2700),
+    ("morno", 2700),
+    ("neutra", 4000),
+    ("neutro", 4000),
+    ("natural", 4000),
+    ("azulada", 6500),
+    ("azulado", 6500),
+    ("gelo", 6500),
+    ("fria", 6500),
+    ("frio", 6500),
+    ("branco", 4500),
+    ("branca", 4500),
+]
+
+# Mapa de cores faladas → RGB (para lâmpada RGB do escritório)
+# Ordenado de nomes compostos para simples para evitar match parcial
+_COLOR_MAP: list[tuple[str, list[int]]] = [
+    ("azul claro", [100, 180, 255]),
+    ("azul bebe", [137, 207, 240]),
+    ("azul escuro", [0, 0, 140]),
+    ("azul marinho", [0, 20, 120]),
+    ("azul turquesa", [0, 206, 209]),
+    ("verde claro", [120, 255, 120]),
+    ("verde escuro", [0, 128, 0]),
+    ("verde agua", [0, 255, 170]),
+    ("verde limao", [170, 255, 0]),
+    ("verde menta", [80, 255, 170]),
+    ("vermelho escuro", [160, 0, 0]),
+    ("rosa claro", [255, 180, 210]),
+    ("rosa choque", [255, 0, 160]),
+    ("azul", [0, 0, 255]),
+    ("vermelho", [255, 0, 0]),
+    ("vermelha", [255, 0, 0]),
+    ("verde", [0, 255, 0]),
+    ("amarelo", [255, 220, 0]),
+    ("amarela", [255, 220, 0]),
+    ("laranja", [255, 100, 0]),
+    ("ambar", [255, 140, 20]),
+    ("dourado", [255, 185, 15]),
+    ("dourada", [255, 185, 15]),
+    ("roxo", [140, 0, 255]),
+    ("roxa", [140, 0, 255]),
+    ("purpura", [140, 0, 255]),
+    ("violeta", [170, 0, 255]),
+    ("lilas", [190, 110, 255]),
+    ("lavanda", [190, 110, 255]),
+    ("indigo", [75, 0, 180]),
+    ("anil", [75, 0, 180]),
+    ("magenta", [255, 0, 160]),
+    ("fucsia", [255, 0, 160]),
+    ("pink", [255, 0, 160]),
+    ("rosa", [255, 60, 150]),
+    ("ciano", [0, 255, 255]),
+    ("celeste", [0, 210, 255]),
+    ("turquesa", [0, 210, 200]),
+    ("menta", [80, 255, 170]),
+    ("lima", [170, 255, 0]),
+    ("limao", [170, 255, 0]),
+    ("coral", [255, 100, 80]),
+    ("salmao", [255, 115, 95]),
+    ("pessego", [255, 170, 110]),
+    ("vinho", [140, 0, 40]),
+    ("bordo", [140, 0, 40]),
+    ("rubi", [220, 20, 60]),
+    ("carmesim", [220, 20, 60]),
+    ("esmeralda", [0, 200, 100]),
+    ("safira", [15, 82, 220]),
+]
+_WORDS_COLOR = frozenset({"cor", "cores", "colorir", "colorida", "colorido", "tom", "temperatura"})
+
+# Números por extenso comuns para porcentagem de brilho
+_PCT_WORDS = {
+    "zero": 0, "cinco": 5, "dez": 10, "quinze": 15, "vinte": 20,
+    "vinte e cinco": 25, "trinta": 30, "quarenta": 40, "cinquenta": 50,
+    "sessenta": 60, "setenta": 70, "oitenta": 80, "noventa": 90, "cem": 100,
 }
-_WORDS_COLOR = frozenset({"cor", "cores", "colorir", "colorida", "colorido"})
+
+# Palavras qualitativas de intensidade de luz → porcentagem (0-100)
+_BRIGHTNESS_PRESETS: list[tuple[str, int]] = [
+    ("bem fraca", 10),
+    ("bem fraco", 10),
+    ("bem baixa", 10),
+    ("bem baixo", 10),
+    ("no minimo", 10),
+    ("no maximo", 100),
+    ("penumbra", 15),
+    ("noturna", 10),
+    ("noturno", 10),
+    ("minimo", 10),
+    ("minima", 10),
+    ("fraca", 20),
+    ("fraco", 20),
+    ("baixa", 20),
+    ("baixo", 20),
+    ("metade", 50),
+    ("meia luz", 50),
+    ("media", 50),
+    ("medio", 50),
+    ("alta", 80),
+    ("alto", 80),
+    ("forte", 100),
+    ("maximo", 100),
+    ("maxima", 100),
+    ("total", 100),
+]
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -178,17 +293,99 @@ def _extract_speed(text: str) -> str | None:
     return None
 
 
+def _extract_color_temp(text: str) -> int | None:
+    """Extrai temperatura de cor em Kelvin (quente / neutra / fria / branca / NNNN K).
+    Retorna int (Kelvin, ex: 2700, 4000, 6500) ou None."""
+    # Kelvin explícito: "2700k", "4000 kelvin", "6500 k"
+    m = re.search(r"\b(\d{4})\s*(?:k|kelvin)\b", text)
+    if m:
+        kelvin = int(m.group(1))
+        if 1500 <= kelvin <= 9000:
+            return max(2700, min(6500, kelvin))
+
+    for name, kelvin in _COLOR_TEMP_MAP:
+        if _has_word(text, name):
+            return kelvin
+    return None
+
+
 def _extract_color(text: str) -> list[int] | None:
     """Extrai cor RGB do texto.
     Aceita padrões como:
       - 'luz azul'
       - 'cor vermelha'
-      - 'deixa a luz verde'
+      - 'deixa a luz verde claro'
     Retorna [R, G, B] ou None.
     """
-    for color_name, rgb in _COLOR_MAP.items():
+    for color_name, rgb in _COLOR_MAP:
         if _has_word(text, color_name):
             return rgb
+    return None
+
+
+def _pct_to_brightness(pct: int) -> int:
+    """Converte porcentagem (0-100) para brightness do Home Assistant (0-255)."""
+    pct = max(0, min(100, int(pct)))
+    if pct == 0:
+        return 0
+    return max(1, round((pct / 100) * 255))
+
+
+def _extract_brightness(text: str, allow_qualitative: bool = True) -> int | None:
+    """Extrai brilho/força da luz do texto e retorna valor 0-255 (ou None).
+    Aceita padrões como:
+      - '50%', '30 por cento', '80 porcento'
+      - 'brilho 40', 'forca 70', 'luz do escritorio em 60', 'luz quente 30'
+      - 'cinquenta por cento', 'brilho trinta'
+      - 'no maximo', 'no minimo', 'fraca', 'media', 'forte', 'penumbra'
+    """
+    # Remove Kelvin explícito (ex: "4000k") para não confundir com número de brilho
+    cleaned = re.sub(r"\b\d{4}\s*(?:k|kelvin)\b", " ", text)
+
+    # 1. Número explícito com % / "por cento" / "porcento"
+    m = re.search(r"\b(\d{1,3})\s*(?:%|(?:por\s*cento|porcento)\b)", cleaned)
+    if m:
+        pct = int(m.group(1))
+        if 0 <= pct <= 100:
+            return _pct_to_brightness(pct)
+
+    # 2. Número por extenso seguido de "por cento" / "porcento"
+    for word, pct in sorted(_PCT_WORDS.items(), key=lambda kv: -len(kv[0])):
+        if re.search(rf"\b{re.escape(word)}\s*(?:%|(?:por\s*cento|porcento)\b)", cleaned):
+            return _pct_to_brightness(pct)
+
+    # 3. Número após palavra de brilho/força/preposição (ex: "forca 60", "em 40", "para 80")
+    m = re.search(
+        r"\b(?:brilho|forca|intensidade|potencia|luminosidade|claridade|em|para|pro|pra|no|na|a)\s+(\d{1,3})\b",
+        cleaned,
+    )
+    if m:
+        pct = int(m.group(1))
+        if 0 <= pct <= 100:
+            return _pct_to_brightness(pct)
+
+    # 4. Número por extenso após palavra de brilho/força/preposição
+    for word, pct in sorted(_PCT_WORDS.items(), key=lambda kv: -len(kv[0])):
+        if re.search(
+            rf"\b(?:brilho|forca|intensidade|potencia|luminosidade|claridade|em|para|pro|pra|no|na)\s+{re.escape(word)}\b",
+            cleaned,
+        ):
+            return _pct_to_brightness(pct)
+
+    # 5. Número solto 0-100 no fim ou após luz/escritório/cor/temperatura
+    #    (ex: "luz do escritorio 50", "luz quente 30", "azul 40")
+    m = re.search(r"(?:^|\s)(\d{1,3})(?:\s|$)", cleaned)
+    if m:
+        pct = int(m.group(1))
+        if 0 <= pct <= 100:
+            return _pct_to_brightness(pct)
+
+    # 6. Palavras qualitativas ("no maximo", "fraca", "metade", "penumbra", etc.)
+    if allow_qualitative:
+        for phrase, pct in _BRIGHTNESS_PRESETS:
+            if _has_word(cleaned, phrase):
+                return _pct_to_brightness(pct)
+
     return None
 
 
@@ -204,6 +401,8 @@ def _parse_smart_home(text: str) -> list[dict] | None:
 
     Suporta:
       - Luz: "liga a luz", "apaga a luz do quarto da laura"
+      - Luz inteligente (escritório): cor, temperatura (quente/neutra/fria),
+        porcentagem de força/brilho e combinações ("luz quente 40%", "azul 60% no escritório")
       - Ventilador velocidade: "coloca ventilador no 3", "ventilador 3 da sala"
       - Ventilador genérico: "liga o ventilador", "desliga o ventilador"
       - Ventilação/Exaustão: "liga a ventilacao", "exaustao do quarto"
@@ -235,28 +434,10 @@ def _parse_smart_home(text: str) -> list[dict] | None:
     room_id = room_info[0] if room_info else None
     scene_prefix = room_info[1] if room_info else None
 
-    # Detecta ação
-    is_on = _has_any(text, _ACTIONS_ON)
-    is_off = _has_any(text, _ACTIONS_OFF)
-    is_toggle = _has_any(text, _ACTIONS_TOGGLE)
-
-    # Se tem comandos mistos (ex: "liga a luz e desliga a tv"), delega pro LLM
-    if (is_on and is_off) or (is_on and is_toggle) or (is_off and is_toggle):
-        return None  # Ações conflitantes → LLM
-
-    if not is_on and not is_off and not is_toggle:
-        # Exceções: "ventilador 3" ou "luz vermelha" → sem verbo, assumir "ligar"
-        has_fan_implicit = _has_any(text, _WORDS_FAN)
-        speed_implicit = _extract_speed(text) if has_fan_implicit else None
-        has_color_implicit = _extract_color(text) is not None
-
-        if speed_implicit or has_color_implicit:
-            is_on = True  # Tratar como "ligar"
-        else:
-            return None  # Sem ação detectada → não é comando smart home
-
-    # Detecta dispositivos mencionados
+    # Detecta dispositivos e atributos de luz mencionados
     has_light = _has_any(text, _WORDS_LIGHT)
+    has_brightness_word = _has_any(text, _WORDS_BRIGHTNESS)
+    has_color_word = _has_any(text, _WORDS_COLOR)
     has_fan = _has_any(text, _WORDS_FAN)
     has_ventilation = _has_any(text, _WORDS_VENTILATION)
     has_exhaust = _has_any(text, _WORDS_EXHAUST)
@@ -264,11 +445,72 @@ def _parse_smart_home(text: str) -> list[dict] | None:
     has_all = _has_any(text, _WORDS_ALL)
     has_tv = _has_any(text, _WORDS_TV)
 
-    # Se nenhum dispositivo específico foi mencionado, verifica se é "desliga tudo"
-    has_any_device = has_light or has_fan or has_ventilation or has_exhaust or has_switch or has_tv
+    # Detecta ação
+    is_on = _has_any(text, _ACTIONS_ON)
+    is_adjust = _has_any(text, _ACTIONS_ADJUST)
+    is_off = _has_any(text, _ACTIONS_OFF)
+    is_toggle = _has_any(text, _ACTIONS_TOGGLE)
+
+    # Contexto explícito de luz/cor/brilho/escritório (evita falsos positivos como "hoje está frio")
+    has_explicit_light_context = (
+        has_light
+        or has_brightness_word
+        or has_color_word
+        or room_id == "ROOM_OFFICE"
+    )
+    allow_color_extract = (has_explicit_light_context or is_on or is_adjust) and not has_fan and not has_tv
+
+    # Atributos avançados da lâmpada inteligente (escritório)
+    color_temp = _extract_color_temp(text) if allow_color_extract else None
+    color_rgb = _extract_color(text) if (color_temp is None and allow_color_extract) else None
+    has_light_context = has_explicit_light_context or (color_temp is not None) or (color_rgb is not None)
+    brightness = (
+        _extract_brightness(
+            text,
+            allow_qualitative=(has_light or has_brightness_word or color_temp is not None or color_rgb is not None),
+        )
+        if (has_light_context and not has_fan and not has_tv)
+        else None
+    )
+    has_advanced_light = (color_temp is not None) or (color_rgb is not None) or (brightness is not None)
+
+    # Verbos de ajuste ("deixa", "muda", "aumenta", "diminui") só viram ação de smart home
+    # se houver contexto de luz/cor/brilho/ventilador (nunca para volume da TV!)
+    if is_adjust and not is_on and not is_off and not is_toggle:
+        if has_light or has_brightness_word or has_color_word or has_advanced_light or has_fan:
+            is_on = True
+
+    # Se tem comandos mistos (ex: "liga a luz e desliga a tv"), delega pro LLM
+    if (is_on and is_off) or (is_on and is_toggle) or (is_off and is_toggle):
+        return None  # Ações conflitantes → LLM
+
+    if not is_on and not is_off and not is_toggle:
+        # Exceções sem verbo: "ventilador 3", "luz vermelha", "luz quente 50%", "escritório azul 30%"
+        speed_implicit = _extract_speed(text) if has_fan else None
+        if speed_implicit or (has_advanced_light and has_explicit_light_context):
+            is_on = True  # Tratar como ação implícita de ligar/ajustar
+        else:
+            return None  # Sem ação detectada → não é comando smart home
+
+    # Se nenhum dispositivo específico foi mencionado, permite também comandos diretos de cor/temp/brilho
+    has_any_device = (
+        has_light
+        or has_fan
+        or has_ventilation
+        or has_exhaust
+        or has_switch
+        or has_tv
+        or has_advanced_light
+        or has_brightness_word
+        or has_color_word
+    )
 
     if not has_any_device and not has_all:
-        return None  # Nenhum dispositivo mencionado → não é smart home
+        # Exceção: "desliga a sala" / "desliga o escritorio"
+        if is_off and room_id:
+            pass
+        else:
+            return None  # Nenhum dispositivo mencionado → não é smart home
 
     # Determina ação base
     if is_toggle:
@@ -290,7 +532,7 @@ def _parse_smart_home(text: str) -> list[dict] | None:
         cmd.update(kwargs)
         commands.append(cmd)
 
-    # 1. "Desliga tudo" / "Desliga a sala" → manda acionar cena master de desligar
+    # 1. "Desliga tudo" → manda acionar cena master de desligar
     if has_all and is_off:
         _add_cmd(device_name="desligar", action="turn_off")
         return commands
@@ -324,32 +566,46 @@ def _parse_smart_home(text: str) -> list[dict] | None:
             # Ligar ventilador sem velocidade → default velocidade 3
             _add_cmd(device_type="fan", device_name="ventilador 3", action="turn_on")
 
-    # 5. Luz
-    if has_light:
-        # Verifica se pediu uma cor (ex: "luz azul", "deixa a luz vermelha")
-        color_rgb = _extract_color(text)
-        if color_rgb:
-            # Cor sempre vai pro escritório (única lâmpada RGB da casa)
-            _add_cmd(device_type="light", action="set_color",
-                     target_room="ROOM_OFFICE", scene_prefix="escritorio",
-                     color=color_rgb)
-        else:
-            # Toggle normal (mesma cena liga/desliga)
+    # 5. Luz (incluindo temperatura quente/neutra/fria, cores RGB e porcentagem de força)
+    if has_light or has_advanced_light:
+        if is_off and not has_advanced_light:
+            _add_cmd(device_type="light", action="turn_off")
+        elif color_temp is not None:
+            # Temperatura de cor (quente/neutra/fria/branca) sempre vai para a lâmpada inteligente do escritório
+            extra = {"color_temp": color_temp}
+            if brightness is not None:
+                extra["brightness"] = brightness
+            _add_cmd(
+                device_type="light",
+                action="set_color_temp",
+                target_room="ROOM_OFFICE",
+                scene_prefix="escritorio",
+                **extra,
+            )
+        elif color_rgb is not None:
+            # Cor RGB sempre vai para a lâmpada inteligente do escritório
+            extra = {"color": color_rgb}
+            if brightness is not None:
+                extra["brightness"] = brightness
+            _add_cmd(
+                device_type="light",
+                action="set_color",
+                target_room="ROOM_OFFICE",
+                scene_prefix="escritorio",
+                **extra,
+            )
+        elif brightness is not None:
+            # Porcentagem de força / brilho sempre vai para a lâmpada inteligente do escritório
+            _add_cmd(
+                device_type="light",
+                action="set_brightness",
+                target_room="ROOM_OFFICE",
+                scene_prefix="escritorio",
+                brightness=brightness,
+            )
+        elif has_light:
+            # Liga/desliga/alterna normal
             _add_cmd(device_type="light")
-
-    # 5b. Cor sem mencionar "luz" (ex: "alexa cor azul", "coloca azul no escritório")
-    if not has_light and _has_any(text, _WORDS_COLOR):
-        color_rgb = _extract_color(text)
-        if color_rgb:
-            _add_cmd(device_type="light", action="set_color",
-                     target_room="ROOM_OFFICE", scene_prefix="escritorio",
-                     color=color_rgb)
-
-    # 5c. Cor sem nenhum keyword de luz/cor (ex: "alexa azul no escritório")
-    if not has_light and not _has_any(text, _WORDS_COLOR) and not commands:
-        color_rgb = _extract_color(text)
-        if color_rgb and room_id == "ROOM_OFFICE":
-            _add_cmd(device_type="light", action="set_color", color=color_rgb)
 
     # 6. Tomada
     if has_switch:

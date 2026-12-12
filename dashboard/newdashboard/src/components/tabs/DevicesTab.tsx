@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Lightbulb, Tv, Fan, Power, ArrowUp, ArrowDown, RadioTower, Loader2, Sun, Palette } from 'lucide-react';
+import { Lightbulb, Tv, Fan, Power, ArrowUp, ArrowDown, RadioTower, Loader2, Sun, Palette, Pipette } from 'lucide-react';
 import { EmptyState, StatusPulse } from '../ui/DashboardPrimitives';
 import { cn } from '../../lib/utils';
 
@@ -9,6 +9,13 @@ interface Device {
   entity_id: string;
   state: string;
   stateKnown: boolean;
+  brightness?: number | null;
+  brightnessPct?: number | null;
+  rgbColor?: [number, number, number] | null;
+  colorTempKelvin?: number | null;
+  colorMode?: string | null;
+  minColorTempKelvin?: number;
+  maxColorTempKelvin?: number;
 }
 
 interface Room {
@@ -17,31 +24,83 @@ interface Room {
   devices: Device[];
 }
 
+const BRIGHTNESS_PRESETS = [10, 25, 50, 75, 100];
+
 const COLOR_PRESETS = [
   { name: 'Quente', kelvin: 2700, swatch: '#ffbe76' },
   { name: 'Neutra', kelvin: 4000, swatch: '#fff5e4' },
   { name: 'Fria', kelvin: 6500, swatch: '#d6ecff' },
 ];
 
-const RGB_PRESETS = [
-  { name: 'Âmbar', rgb: [255, 140, 40], swatch: '#ff8c28' },
-  { name: 'Azul', rgb: [60, 140, 255], swatch: '#3c8cff' },
-  { name: 'Rosa', rgb: [255, 80, 160], swatch: '#ff50a0' },
-  { name: 'Verde', rgb: [60, 220, 130], swatch: '#3cdc82' },
+const RGB_PRESETS: Array<{ name: string; rgb: [number, number, number]; swatch: string }> = [
+  { name: 'Vermelho', rgb: [255, 0, 0], swatch: '#ff2b2b' },
+  { name: 'Laranja', rgb: [255, 100, 0], swatch: '#ff6400' },
+  { name: 'Âmbar', rgb: [255, 140, 20], swatch: '#ff8c14' },
+  { name: 'Amarelo', rgb: [255, 220, 0], swatch: '#ffdc00' },
+  { name: 'Verde', rgb: [0, 255, 0], swatch: '#22c55e' },
+  { name: 'Menta', rgb: [80, 255, 170], swatch: '#50ffaa' },
+  { name: 'Ciano', rgb: [0, 255, 255], swatch: '#00e5ff' },
+  { name: 'Azul', rgb: [0, 80, 255], swatch: '#3b82f6' },
+  { name: 'Índigo', rgb: [75, 0, 180], swatch: '#6366f1' },
+  { name: 'Roxo', rgb: [140, 0, 255], swatch: '#a855f7' },
+  { name: 'Rosa', rgb: [255, 60, 150], swatch: '#ec4899' },
+  { name: 'Magenta', rgb: [255, 0, 160], swatch: '#ff00a0' },
 ];
+
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  const num = parseInt(clean, 16);
+  return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+}
+
+function rgbToHex(rgb?: [number, number, number] | null): string {
+  if (!rgb || rgb.length !== 3) return '#ff8c28';
+  return (
+    '#' +
+    rgb
+      .map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0'))
+      .join('')
+  );
+}
 
 export function DevicesTab() {
   const [rooms, setRooms] = useState<Room[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
+  const [brightnessMap, setBrightnessMap] = useState<Record<string, number>>({});
+  const [customHexMap, setCustomHexMap] = useState<Record<string, string>>({});
 
   const fetchRooms = async () => {
     try {
       const res = await fetch('/api/dashboard/ambientes');
       if (!res.ok) throw new Error('Falha ao carregar ambientes');
-      const data = await res.json();
+      const data: Room[] = await res.json();
       setRooms(data);
+      setBrightnessMap((prev) => {
+        const next = { ...prev };
+        for (const room of data) {
+          for (const dev of room.devices) {
+            if (dev.entity_id.startsWith('light.') && typeof dev.brightnessPct === 'number') {
+              next[dev.entity_id] = Math.max(1, Math.min(100, dev.brightnessPct));
+            } else if (dev.entity_id.startsWith('light.') && next[dev.entity_id] === undefined) {
+              next[dev.entity_id] = 100;
+            }
+          }
+        }
+        return next;
+      });
+      setCustomHexMap((prev) => {
+        const next = { ...prev };
+        for (const room of data) {
+          for (const dev of room.devices) {
+            if (dev.entity_id.startsWith('light.') && dev.rgbColor) {
+              next[dev.entity_id] = rgbToHex(dev.rgbColor);
+            }
+          }
+        }
+        return next;
+      });
       setError(null);
     } catch {
       setError('Falha ao carregar os ambientes.');
@@ -110,13 +169,20 @@ export function DevicesTab() {
     }
   };
 
-  const handleSetLightColor = async (device: Device, rgb: number[]) => {
+  const handleSetLightColor = async (device: Device, rgb: [number, number, number]) => {
+    const pct = brightnessMap[device.entity_id] ?? 100;
+    setCustomHexMap((prev) => ({ ...prev, [device.entity_id]: rgbToHex(rgb) }));
     setActionInProgress(`${device.entity_id}_color`);
     try {
       await fetch('/api/smart-home/offline', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entity_id: device.entity_id, action: 'set_color', rgb_color: rgb }),
+        body: JSON.stringify({
+          entity_id: device.entity_id,
+          action: 'set_color',
+          rgb_color: rgb,
+          brightness_pct: pct,
+        }),
       });
       await fetchRooms();
     } finally {
@@ -125,12 +191,18 @@ export function DevicesTab() {
   };
 
   const handleSetLightColorTemp = async (device: Device, kelvin: number) => {
+    const pct = brightnessMap[device.entity_id] ?? 100;
     setActionInProgress(`${device.entity_id}_temp`);
     try {
       await fetch('/api/smart-home/offline', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entity_id: device.entity_id, action: 'set_color_temp', color_temp: kelvin }),
+        body: JSON.stringify({
+          entity_id: device.entity_id,
+          action: 'set_color_temp',
+          color_temp: kelvin,
+          brightness_pct: pct,
+        }),
       });
       await fetchRooms();
     } finally {
@@ -139,6 +211,8 @@ export function DevicesTab() {
   };
 
   const handleSetLightBrightness = async (device: Device, percentage: number) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(percentage)));
+    setBrightnessMap((prev) => ({ ...prev, [device.entity_id]: clamped }));
     setActionInProgress(`${device.entity_id}_brightness`);
     try {
       await fetch('/api/smart-home/offline', {
@@ -147,7 +221,7 @@ export function DevicesTab() {
         body: JSON.stringify({
           entity_id: device.entity_id,
           action: 'set_brightness',
-          brightness: Math.round((percentage / 100) * 255),
+          brightness_pct: clamped,
         }),
       });
       await fetchRooms();
@@ -266,45 +340,127 @@ export function DevicesTab() {
                     </button>
                   </div>
 
-                  {!isUnavailable && (
-                    <>
-                      <div className="flex items-center gap-1.5">
-                        <Sun className="h-3.5 w-3.5 text-brass-400/70 shrink-0" />
-                        {[15, 40, 70, 100].map((pct) => (
-                          <button
-                            key={pct}
-                            onClick={() => handleSetLightBrightness(dev, pct)}
-                            className="flex-1 rounded-lg border border-white/[0.06] bg-white/[0.03] py-1.5 text-[11px] font-mono text-zinc-300 hover:border-brass-400/35 hover:text-brass-300"
-                          >
-                            {pct}%
-                          </button>
-                        ))}
+                  {!isUnavailable && (() => {
+                    const currentPct = brightnessMap[dev.entity_id] ?? dev.brightnessPct ?? 100;
+                    const currentHex = customHexMap[dev.entity_id] ?? rgbToHex(dev.rgbColor);
+                    return (
+                      <div className="space-y-3 pt-1">
+                        {/* Força / Brilho (vale para quente, neutra, fria e todas as cores) */}
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="inline-flex items-center gap-1.5 text-zinc-400">
+                              <Sun className="h-3.5 w-3.5 text-brass-400/80" />
+                              Força / Brilho
+                            </span>
+                            <span className="font-mono font-semibold text-brass-300">{currentPct}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={1}
+                            max={100}
+                            step={1}
+                            value={currentPct}
+                            onChange={(e) => {
+                              const val = Number(e.target.value);
+                              setBrightnessMap((prev) => ({ ...prev, [dev.entity_id]: val }));
+                            }}
+                            onMouseUp={(e) => handleSetLightBrightness(dev, Number((e.target as HTMLInputElement).value))}
+                            onTouchEnd={(e) => handleSetLightBrightness(dev, Number((e.target as HTMLInputElement).value))}
+                            onKeyUp={(e) => handleSetLightBrightness(dev, Number((e.target as HTMLInputElement).value))}
+                            className="w-full accent-amber-400 cursor-pointer h-1.5 rounded-lg bg-white/10"
+                            aria-label="Porcentagem de força da luz"
+                          />
+                          <div className="grid grid-cols-5 gap-1.5">
+                            {BRIGHTNESS_PRESETS.map((pct) => {
+                              const active = Math.abs(currentPct - pct) <= 2;
+                              return (
+                                <button
+                                  key={pct}
+                                  onClick={() => handleSetLightBrightness(dev, pct)}
+                                  className={cn(
+                                    'rounded-lg border py-1.5 text-[11px] font-mono transition active:scale-95',
+                                    active
+                                      ? 'border-brass-400/60 bg-brass-500/20 text-brass-200 font-semibold'
+                                      : 'border-white/[0.06] bg-white/[0.03] text-zinc-300 hover:border-brass-400/35 hover:text-brass-300'
+                                  )}
+                                >
+                                  {pct}%
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Temperatura de cor: Quente / Neutra / Fria */}
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {COLOR_PRESETS.map((c) => {
+                            const active =
+                              dev.colorMode === 'color_temp' &&
+                              typeof dev.colorTempKelvin === 'number' &&
+                              Math.abs(dev.colorTempKelvin - c.kelvin) <= 400;
+                            return (
+                              <button
+                                key={c.name}
+                                onClick={() => handleSetLightColorTemp(dev, c.kelvin)}
+                                className={cn(
+                                  'inline-flex items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition active:scale-95',
+                                  active
+                                    ? 'border-brass-400/60 bg-brass-500/15 text-white'
+                                    : 'border-white/[0.06] bg-white/[0.03] text-zinc-300 hover:border-white/20'
+                                )}
+                              >
+                                <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: c.swatch }} />
+                                {c.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {/* Paleta completa de cores + seletor livre RGB */}
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="inline-flex items-center gap-1.5 text-zinc-400">
+                              <Palette className="h-3.5 w-3.5 text-brass-400/80" />
+                              Cores (aplica com {currentPct}%)
+                            </span>
+                            <label className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-[11px] text-zinc-200 hover:border-brass-400/40 cursor-pointer transition">
+                              <Pipette className="h-3 w-3 text-brass-300" />
+                              <span>Qualquer cor</span>
+                              <input
+                                type="color"
+                                value={currentHex}
+                                onChange={(e) => {
+                                  const hex = e.target.value;
+                                  setCustomHexMap((prev) => ({ ...prev, [dev.entity_id]: hex }));
+                                  handleSetLightColor(dev, hexToRgb(hex));
+                                }}
+                                className="h-4 w-4 cursor-pointer rounded border-0 bg-transparent p-0"
+                                aria-label="Escolher qualquer cor"
+                              />
+                            </label>
+                          </div>
+                          <div className="grid grid-cols-6 gap-1.5">
+                            {RGB_PRESETS.map((c) => (
+                              <button
+                                key={c.name}
+                                title={c.name}
+                                onClick={() => handleSetLightColor(dev, c.rgb)}
+                                className="group flex flex-col items-center justify-center gap-1 rounded-lg border border-white/[0.06] bg-white/[0.03] py-1.5 hover:border-white/25 active:scale-95 transition"
+                              >
+                                <span
+                                  className="h-4 w-4 rounded-full ring-1 ring-white/20 group-hover:scale-110 transition-transform"
+                                  style={{ backgroundColor: c.swatch }}
+                                />
+                                <span className="text-[9.5px] text-zinc-400 truncate max-w-full px-0.5">
+                                  {c.name}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Palette className="h-3.5 w-3.5 text-brass-400/70 shrink-0" />
-                        {COLOR_PRESETS.map((c) => (
-                          <button
-                            key={c.name}
-                            onClick={() => handleSetLightColorTemp(dev, c.kelvin)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.06] bg-white/[0.03] px-2 py-1 text-[11px] text-zinc-300 hover:border-white/20"
-                          >
-                            <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: c.swatch }} />
-                            {c.name}
-                          </button>
-                        ))}
-                        {RGB_PRESETS.map((c) => (
-                          <button
-                            key={c.name}
-                            onClick={() => handleSetLightColor(dev, c.rgb)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.06] bg-white/[0.03] px-2 py-1 text-[11px] text-zinc-300 hover:border-white/20"
-                          >
-                            <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: c.swatch }} />
-                            {c.name}
-                          </button>
-                        ))}
-                      </div>
-                    </>
-                  )}
+                    );
+                  })()}
                 </div>
               );
             })}

@@ -207,12 +207,26 @@ def get_ambientes(db: Session = Depends(get_db)):
             if has_light_entity:
                 eid = f"light.{prefix}_luz_{prefix}"
                 st = state_dict.get(eid, {})
+                attrs = st.get("attributes", {}) or {}
+                raw_brightness = attrs.get("brightness")
+                brightness_pct = (
+                    round((raw_brightness / 255) * 100)
+                    if isinstance(raw_brightness, (int, float))
+                    else None
+                )
                 devices.append({
                     "type": "light",
                     "name": "Luz",
                     "entity_id": eid,
                     "state": st.get("state", "unknown"),
-                    "stateKnown": True
+                    "stateKnown": True,
+                    "brightness": raw_brightness,
+                    "brightnessPct": brightness_pct,
+                    "rgbColor": attrs.get("rgb_color"),
+                    "colorTempKelvin": attrs.get("color_temp_kelvin"),
+                    "colorMode": attrs.get("color_mode"),
+                    "minColorTempKelvin": attrs.get("min_color_temp_kelvin", 2700),
+                    "maxColorTempKelvin": attrs.get("max_color_temp_kelvin", 6500),
                 })
             else:
                 eid = f"scene.luz_{prefix}"

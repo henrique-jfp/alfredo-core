@@ -134,6 +134,15 @@ def _pick_best_device(devices: list, action: str, device_name: str | None, devic
     scenes = [d for d in devices if d.entity_id.startswith("scene.")]
     non_scenes = [d for d in devices if not d.entity_id.startswith("scene.")]
 
+    # ── Ações avançadas de lâmpada inteligente (cor/temperatura/brilho) ──
+    # Exigem entidade light.* real (cenas RF/IR não suportam cor nem brilho)
+    if action in ("set_color", "set_color_temp", "set_brightness"):
+        light_entities = [d for d in non_scenes if d.entity_id.startswith("light.")]
+        if light_entities:
+            return light_entities
+        if non_scenes:
+            return non_scenes
+
     # Se buscou por nome específico (ex: "ventilador 3", "desligar"), retorna direto
     if device_name:
         return devices
@@ -235,7 +244,20 @@ def _execute_ha_calls(jobs: List[Dict[str, Any]]):
                     ha.set_speed(entity_id, kwargs.get("speed", "medium"))
                 elif action == "set_color":
                     if hasattr(ha, "set_color"):
-                        ha.set_color(entity_id, rgb_color=kwargs.get("color", [255, 255, 255]))
+                        ha.set_color(
+                            entity_id,
+                            rgb_color=kwargs.get("color", [255, 255, 255]),
+                            brightness=kwargs.get("brightness"),
+                        )
+                    else:
+                        ha.turn_on(entity_id)  # Fallback
+                elif action == "set_color_temp":
+                    if hasattr(ha, "set_color_temp"):
+                        ha.set_color_temp(
+                            entity_id,
+                            kelvin=kwargs.get("color_temp", 4000),
+                            brightness=kwargs.get("brightness"),
+                        )
                     else:
                         ha.turn_on(entity_id)  # Fallback
 
@@ -324,6 +346,19 @@ class SmartHomeSkill:
                 logger.warning(f"Nenhum dispositivo selecionado após filtragem: room={resolved_room_id}")
                 continue
 
+            # ── Normaliza parâmetros de brilho (brightness / brightness_pct / value) ──
+            brightness_val = cmd.get("brightness")
+            if brightness_val is None and cmd.get("brightness_pct") is not None:
+                pct = max(0, min(100, int(cmd["brightness_pct"])))
+                brightness_val = 0 if pct == 0 else max(1, round((pct / 100) * 255))
+            elif brightness_val is None and cmd.get("value") is not None and action in ("set_brightness", "set_color", "set_color_temp", "turn_on"):
+                raw_val = int(cmd["value"])
+                # Se veio 0-100 de um comando LLM como porcentagem ou 0-255 direto
+                brightness_val = max(0, min(255, raw_val))
+
+            color_val = cmd.get("color") or cmd.get("rgb_color")
+            color_temp_val = cmd.get("color_temp") or cmd.get("color_temp_kelvin")
+
             # ── Monta os jobs para execução em background ─────────────────
             for dev in selected:
                 is_scene = dev.entity_id.startswith("scene.")
@@ -338,9 +373,10 @@ class SmartHomeSkill:
                         "action": action,
                         "kwargs": {
                             k: v for k, v in {
-                                "brightness": cmd.get("brightness"),
+                                "brightness": brightness_val,
                                 "speed": cmd.get("speed"),
-                                "color": cmd.get("color"),
+                                "color": color_val,
+                                "color_temp": color_temp_val,
                             }.items() if v is not None
                         },
                     }
@@ -393,6 +429,7 @@ def _translate_action(action: str) -> str:
         "toggle": "Alternei",
         "set_brightness": "Ajustei o brilho de",
         "set_color": "Mudei a cor de",
+        "set_color_temp": "Ajustei a temperatura de cor de",
         "set_speed": "Ajustei a velocidade de",
     }
     return mapping.get(action, action)

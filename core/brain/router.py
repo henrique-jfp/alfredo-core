@@ -438,27 +438,28 @@ class AgentRouter:
                         "name": "manage_smart_device",
                         "description": (
                             "GERENCIAR DISPOSITIVOS INTELIGENTES: use esta ferramenta OBRIGATORIAMENTE para "
-                            "ligar, desligar, alternar ou ajustar brilho/velocidade de lâmpadas, ventiladores, "
-                            "tomadas e outros dispositivos de casa inteligente.\n"
+                            "ligar, desligar, alternar ou ajustar brilho/cor/temperatura/velocidade de lâmpadas, "
+                            "ventiladores, tomadas e outros dispositivos de casa inteligente.\n"
                             "⚠️ IMPORTANTE: Se o usuário pedir para controlar múltiplos dispositivos ou dispositivos em múltiplos cômodos na mesma frase, CHAME ESTA FERRAMENTA MÚLTIPLAS VEZES PARALELAMENTE (uma para cada cômodo/dispositivo).\n\n"
                             "EXEMPLOS:\n"
                             "- 'Acende a luz da sala'\n"
                             "- 'Apaga todas as luzes do escritório'\n"
+                            "- 'Deixa a luz do escritório quente em 40%'\n"
+                            "- 'Coloca a luz do escritório azul em 70%'\n"
                             "- 'Liga o ventilador do quarto'\n"
-                            "- 'Aumenta o brilho da luz do teto'\n"
+                            "- 'Aumenta o brilho da luz do escritório para 80%'\n"
                             "- 'Desliga a tomada da tv'\n\n"
                             "Quando o usuário disser 'acende a luz' sem especificar cômodo, "
                             "use o cômodo atual (context) como padrão.\n"
-                            "Se pedir 'apaga todas as luzes', use device_type='light' sem device_name "
-                            "para afetar todas as luzes do cômodo."
+                            "A lâmpada RGB/CCT (cores, quente/fria e porcentagem de força) fica no escritório (target_room='ROOM_OFFICE')."
                         ),
                         "parameters": {
                             "type": "object",
                             "properties": {
                                 "action": {
                                     "type": "string",
-                                    "description": "Ação a executar: 'turn_on' (ligar), 'turn_off' (desligar), 'toggle' (alternar), 'set_brightness' (ajustar brilho), 'set_speed' (ajustar velocidade do ventilador)",
-                                    "enum": ["turn_on", "turn_off", "toggle", "set_brightness", "set_speed"]
+                                    "description": "Ação a executar: 'turn_on' (ligar), 'turn_off' (desligar), 'toggle' (alternar), 'set_brightness' (ajustar porcentagem de força/brilho), 'set_color' (mudar cor RGB, opcionalmente com brightness_pct), 'set_color_temp' (mudar temperatura quente/neutra/fria em Kelvin, opcionalmente com brightness_pct), 'set_speed' (ajustar velocidade do ventilador)",
+                                    "enum": ["turn_on", "turn_off", "toggle", "set_brightness", "set_color", "set_color_temp", "set_speed"]
                                 },
                                 "device_type": {
                                     "type": "string",
@@ -473,9 +474,22 @@ class AgentRouter:
                                     "type": "string",
                                     "description": "Nome do cômodo (opcional). Ex: 'sala', 'quarto', 'escritório', 'cozinha'. Se omitido, usa o cômodo atual."
                                 },
+                                "brightness_pct": {
+                                    "type": "integer",
+                                    "description": "Porcentagem de força/brilho da luz (0-100). Funciona com set_brightness, set_color, set_color_temp e turn_on."
+                                },
+                                "color": {
+                                    "type": "array",
+                                    "items": {"type": "integer"},
+                                    "description": "Cor RGB [R, G, B] com valores de 0 a 255 (apenas para action='set_color'). Ex: [0, 0, 255] para azul."
+                                },
+                                "color_temp": {
+                                    "type": "integer",
+                                    "description": "Temperatura de cor em Kelvin (apenas para action='set_color_temp'). 2700 = quente, 4000 = neutra, 6500 = fria."
+                                },
                                 "value": {
                                     "type": "integer",
-                                    "description": "Valor numérico para ações como set_brightness (0-255) ou set_speed (opcional, use 'speed' como string para ventilador)."
+                                    "description": "Valor numérico legado (0-255) para brilho. Prefira brightness_pct (0-100)."
                                 },
                                 "speed": {
                                     "type": "string",

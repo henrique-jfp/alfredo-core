@@ -196,6 +196,7 @@ class SmartHomeOfflineRequest(BaseModel):
     room_id: Optional[str] = None
     rgb_color: Optional[list[int]] = None
     brightness: Optional[int] = None
+    brightness_pct: Optional[int] = None
     color_temp: Optional[int] = None
 
 
@@ -209,6 +210,11 @@ def smart_home_offline(req: SmartHomeOfflineRequest, db: Session = Depends(get_d
     ha = HomeAssistantManager()
     results = []
 
+    resolved_brightness = req.brightness
+    if resolved_brightness is None and req.brightness_pct is not None:
+        pct = max(0, min(100, int(req.brightness_pct)))
+        resolved_brightness = round((pct / 100) * 255)
+
     if req.entity_id:
         # ── Modo direto: entity_id explícito ───────────────────────
         entity_ids = [e.strip() for e in req.entity_id.split(",")]
@@ -219,17 +225,17 @@ def smart_home_offline(req: SmartHomeOfflineRequest, db: Session = Depends(get_d
                     current_action = "turn_on"
                     
                 if current_action == "turn_on":
-                    ha.turn_on(eid, brightness=req.brightness)
+                    ha.turn_on(eid, brightness=resolved_brightness)
                 elif current_action == "turn_off":
                     ha.turn_off(eid)
                 elif current_action == "toggle":
                     ha.toggle(eid)
                 elif current_action == "set_color" and req.rgb_color:
-                    ha.set_color(eid, req.rgb_color)
+                    ha.set_color(eid, req.rgb_color, brightness=resolved_brightness)
                 elif current_action == "set_color_temp" and req.color_temp:
-                    ha.set_color_temp(eid, req.color_temp)
-                elif current_action == "set_brightness" and req.brightness is not None:
-                    ha.set_brightness(eid, req.brightness)
+                    ha.set_color_temp(eid, req.color_temp, brightness=resolved_brightness)
+                elif current_action == "set_brightness" and resolved_brightness is not None:
+                    ha.set_brightness(eid, resolved_brightness)
                 else:
                     raise HTTPException(status_code=400, detail=f"Ação inválida ou parâmetros faltando: {current_action}")
                 results.append(eid)

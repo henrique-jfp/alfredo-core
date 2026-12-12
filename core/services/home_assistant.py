@@ -110,11 +110,13 @@ class HomeAssistantManager:
         return self._call_service(domain, "toggle", entity_id)
 
     def set_brightness(self, entity_id: str, brightness: int):
-        """Define o brilho de uma luz (0-255)."""
+        """Define o brilho de uma luz (0-255). Se 0, desliga a luz."""
         domain = entity_id.split(".")[0]
-        b = max(0, min(255, brightness))
+        b = max(0, min(255, int(brightness)))
         logger.info(f"Definindo brilho de {entity_id} para {b}")
         if domain == "light":
+            if b == 0:
+                return self._call_service(domain, "turn_off", entity_id)
             return self._call_service(domain, "turn_on", entity_id, brightness=b)
         raise ValueError(f"set_brightness não suportado para domínio '{domain}'")
 
@@ -127,21 +129,33 @@ class HomeAssistantManager:
             return self._call_service(domain, "set_speed", entity_id, speed=speed)
         raise ValueError(f"set_speed não suportado para domínio '{domain}'")
 
-    def set_color(self, entity_id: str, rgb_color: list[int]):
-        """Define a cor (RGB) de uma lâmpada inteligente."""
+    def set_color(self, entity_id: str, rgb_color: list[int], brightness: int | None = None):
+        """Define a cor (RGB) de uma lâmpada inteligente, opcionalmente com brilho (1-255)."""
         domain = entity_id.split(".")[0]
         if domain != "light":
             raise ValueError(f"set_color suportado apenas para 'light', recebido '{domain}'")
-        logger.info(f"Definindo cor de {entity_id} para RGB {rgb_color}")
-        return self._call_service(domain, "turn_on", entity_id, rgb_color=rgb_color)
+        kwargs: dict = {"rgb_color": rgb_color}
+        if brightness is not None:
+            b = max(0, min(255, int(brightness)))
+            if b == 0:
+                return self._call_service(domain, "turn_off", entity_id)
+            kwargs["brightness"] = b
+        logger.info(f"Definindo cor de {entity_id} para RGB {rgb_color} (brightness={kwargs.get('brightness')})")
+        return self._call_service(domain, "turn_on", entity_id, **kwargs)
 
-    def set_color_temp(self, entity_id: str, kelvin: int):
-        """Define a temperatura de cor de uma lâmpada inteligente (Kelvin)."""
+    def set_color_temp(self, entity_id: str, kelvin: int, brightness: int | None = None):
+        """Define a temperatura de cor de uma lâmpada inteligente (Kelvin), opcionalmente com brilho (1-255)."""
         domain = entity_id.split(".")[0]
         if domain != "light":
             raise ValueError(f"set_color_temp suportado apenas para 'light', recebido '{domain}'")
-        logger.info(f"Definindo temperatura de {entity_id} para {kelvin}K")
-        return self._call_service(domain, "turn_on", entity_id, color_temp_kelvin=kelvin)
+        kwargs: dict = {"color_temp_kelvin": int(kelvin)}
+        if brightness is not None:
+            b = max(0, min(255, int(brightness)))
+            if b == 0:
+                return self._call_service(domain, "turn_off", entity_id)
+            kwargs["brightness"] = b
+        logger.info(f"Definindo temperatura de {entity_id} para {kelvin}K (brightness={kwargs.get('brightness')})")
+        return self._call_service(domain, "turn_on", entity_id, **kwargs)
 
     def activate_scene(self, entity_id: str):
         """Ativa uma cena do Home Assistant (scene.*).
