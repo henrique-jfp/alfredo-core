@@ -107,12 +107,9 @@ class AudioConfig:
     # Mantido do original — margem calibrada empiricamente.
     preferred_mic_name: str = field(default_factory=lambda: os.getenv("ALFREDO_MIC_NAME", "PS3 Eye"))
 
-    # Cooldown de playback: evita que o microfone capture o finalzinho da
-    # própria fala da caixa de som (modo mãos-livres de sessões).
-    # Aumentado de 3.0 para 8.0 porque o TTS longo + reverberação da sala
-    # fazia a wake word "alexa" ser detectada no áudio residual da própria
-    # resposta, gerando loop de feedback infinito.
-    playback_tail_cooldown: float = 8.0
+    # Cooldown de playback: evita que o microfone capture o eco residual da
+    # própria caixa de som logo após o TTS, sem deixar o satélite "surdo" por 8s.
+    playback_tail_cooldown: float = 1.5
 
     vad_base_cooldown: float = 3.0     # cooldown inicial do VAD-only (segundos)
     vad_max_cooldown: float = 120.0    # cooldown máximo (2 min) se continuar disparando falso
@@ -1339,11 +1336,14 @@ def _process_recording_chunk(bytes_data: bytes) -> None:
     # natural entre "alexa" e o comando (ex: "alexa... onde assistir...").
     # O corte de 500ms encerrava a gravação antes do comando completo.
     if not s.has_spoken:
-        # Nunca falou ainda — timeout longo para quem demorou a começar
-        max_silence = int(4.0 * cfg.rate / 160)  # 4s sem fala = cancela
+        # Nunca falou ainda — timeout para quem demorou a começar
+        max_silence = int(3.5 * cfg.rate / 160)  # 3.5s sem fala = cancela
+    elif live_frames < int(2.5 * cfg.rate / 160):
+        # Comandos curtos ("alexa liga a luz"): fecha rápido em 0.6s
+        max_silence = int(0.6 * cfg.rate / 160)
     else:
-        # Aumentado de 0.5s para 1.0s para não cortar pausa entre wake word e comando
-        max_silence = int(1.0 * cfg.rate / 160)
+        # Frases mais longas: pausa natural de 0.85s
+        max_silence = int(0.85 * cfg.rate / 160)
     timeout_frames = int(20 * cfg.rate / 160) if s.session_mode else int(5 * cfg.rate / 160)
     # Aumentado de 8s para 16s porque live_frames INCLUI o dashcam buffer (~6s).
     # Com 8s, o usuário tinha apenas ~2s para falar o comando depois do wake word,
@@ -1664,14 +1664,16 @@ def _stop_playback(force: bool = False) -> None:
     except Exception:
         pass
 
-    timeout = 3.0 if force else 60.0
+    # O servidor já aguarda a duração completa do TTS antes de enviar tts_end,
+    # então 3s é suficiente para drenar o buffer final sem travar o satélite.
+    timeout = 1.5 if force else 3.0
     try:
         s.player_process.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         if force:
-            log.warning("Player não finalizou em %.0fs — forçando kill", timeout)
+            log.warning("Player não finalizou em %.1fs — forçando kill", timeout)
         else:
-            log.warning("Player não finalizou em %.0fs (TTS longo) — forçando kill", timeout)
+            log.warning("Player não finalizou em %.1fs após tts_end — forçando kill", timeout)
         try:
             s.player_process.kill()
         except Exception:
@@ -1684,7 +1686,12 @@ def _stop_playback(force: bool = False) -> None:
     s.playback_cooldown_until = time.time() + CFG.playback_tail_cooldown
     # Evita que o modo mãos-livres inicie gravação automática logo após o TTS,
     # criando loop de feedback (microfone capta o próprio áudio).
-    s.session_auto_record_until = time.time() + 8.0
+    s.session_auto_record_until = time.time() + 2.0
+    try:
+        if oww_model is not None:
+            oww_model.reset()
+    except Exception:
+        pass
     threading.Thread(target=_post_playback_cleanup, daemon=True).start()
 
 
