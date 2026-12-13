@@ -1172,13 +1172,17 @@ def _audio_processing_worker() -> None:
 
             if prediction:
                 for mdl_name, score in prediction.items():
-                    # Alexa (alexa_v0.1) trabalha bem em ~0.45; o modelo customizado alfredo.onnx usa cfg.oww_threshold (ex: 0.88)
-                    mdl_threshold = (
-                        cfg.alexa_threshold
-                        if "alexa" in mdl_name.lower()
-                        else cfg.oww_threshold
-                    )
+                    # Alexa (alexa_v0.1) trabalha bem em ~0.45; o modelo customizado alfredo.onnx
+                    # exige score >= 0.92 em 2 frames consecutivos para cortar falsos positivos da TV.
+                    is_alexa = "alexa" in mdl_name.lower()
+                    mdl_threshold = cfg.alexa_threshold if is_alexa else max(cfg.oww_threshold, 0.92)
                     if score >= mdl_threshold:
+                        if not is_alexa:
+                            hits = getattr(s, "oww_alfredo_hits", 0) + 1
+                            s.oww_alfredo_hits = hits
+                            if hits < 2:
+                                continue
+                            s.oww_alfredo_hits = 0
                         current_time = time.time()
                         last_wake_time = getattr(s, 'last_wake_time', 0)
                         if (current_time - last_wake_time) > MIN_MUTE_COOLDOWN:
@@ -1205,6 +1209,8 @@ def _audio_processing_worker() -> None:
                                 ).start()
                                 _start_recording()
                         break
+                    elif not is_alexa:
+                        s.oww_alfredo_hits = 0
 
             # ── VAD-only: fala sustentada dispara gravação ─────────────────────
             if s.vad_only_mode and not s.is_recording:
@@ -1656,6 +1662,8 @@ def _stop_playback(force: bool = False) -> None:
     s = STATE
     if not s.player_process:
         s.set_playing(False)
+        if s.tv_was_muted:
+            threading.Thread(target=_post_playback_cleanup, daemon=True).start()
         return
 
     # Fecha stdin para não receber mais dados de áudio

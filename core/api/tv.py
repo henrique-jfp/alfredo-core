@@ -58,10 +58,11 @@ def _get_tv_manager(room_id: str, db: Session):
 
 @router.post("/control/{room_id}/mute")
 async def tv_mute(room_id: str, state: bool, db: Session = Depends(get_db)):
-    # Quick endpoint used by local_satellite to auto-mute
+    # Quick endpoint used by local_satellite to auto-mute.
+    # Só muta se SmartThings (absoluto) estiver funcional — nunca usa KEY_MUTE toggle!
     tv = _get_tv_manager(room_id, db)
-    await tv.set_mute(state)
-    return {"status": "success"}
+    ok = await tv.set_mute(state, allow_toggle_fallback=False)
+    return {"status": "success" if ok else "skipped"}
 
 @router.post("/control/{room_id}/volume-step")
 async def tv_volume_step(room_id: str, direction: str, steps: int = 10, delay: float = 0.12, db: Session = Depends(get_db)):

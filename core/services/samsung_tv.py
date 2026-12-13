@@ -241,7 +241,7 @@ class SamsungTVManager:
             logger.error(f"Erro inesperado ao conectar com a TV: {e}")
             return self._LOCAL_FAIL
 
-    async def set_mute(self, mute: bool):
+    async def set_mute(self, mute: bool, allow_toggle_fallback: bool = True):
         """Define o estado de mudo da TV de forma ABSOLUTA (não alterna).
 
         BUG CORRIGIDO: a versão anterior sempre enviava KEY_MUTE, que é um
@@ -269,6 +269,12 @@ class SamsungTVManager:
                 logger.warning(f"SmartThings respondeu {response.status_code} ao tentar mute={mute}.")
             except Exception as e:
                 logger.error(f"Erro ao definir mute via SmartThings: {e}")
+
+        if not allow_toggle_fallback:
+            logger.info(
+                f"Ignorando auto-mute={mute} (SmartThings indisponível; KEY_MUTE toggle bloqueado para evitar loop na TV)."
+            )
+            return False
 
         logger.error(
             f"\n"
