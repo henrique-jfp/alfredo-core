@@ -1140,14 +1140,24 @@ def _audio_processing_worker() -> None:
 
                 if s.calibration_frames >= required_frames:
                     avg_noise = s.calibration_sum / s.calibration_frames
-                    # Multiplicador 3.5x: margem ampla para ignorar TV/rádio de fundo.
-                    # Se a TV estiver ligada durante a calibração, o noise floor já
-                    # inclui o áudio ambiente; com 3.5x evitamos falso-positivos.
-                    s.noise_threshold = avg_noise * 3.5 + 100
+                    # Teto seguro (850.0) para que calibrar com a TV ligada nunca
+                    # deixe o satélite surdo para voz normal depois.
+                    s.ambient_rms = avg_noise
+                    s.noise_threshold = max(180.0, min(850.0, avg_noise * 2.0 + 80.0))
                     log.info("🎙️ [CALIBRAÇÃO] Ruído de fundo médio: %.1f", avg_noise)
                     log.info("🎙️ [CALIBRAÇÃO] Noise Threshold dinâmico definido para: %.1f", s.noise_threshold)
                     s.is_calibrated = True
                 continue
+
+            # ── Adaptação contínua do piso de ruído quando ocioso ──────────────
+            # Se a sala ficar silenciosa (ex.: TV desligou), o threshold desce
+            # suavemente; se ficar barulhenta, sobe até o teto seguro de 850.
+            if not s.is_recording and not s.is_playing:
+                idle_rms = get_rms(bytes_data)
+                prev_amb = getattr(s, "ambient_rms", idle_rms)
+                alpha = 0.05 if idle_rms < prev_amb else 0.005
+                s.ambient_rms = (1.0 - alpha) * prev_amb + alpha * idle_rms
+                s.noise_threshold = max(180.0, min(850.0, s.ambient_rms * 2.0 + 80.0))
 
             # ── Safety net: is_playing travado ────────────────────────────────
             if s.is_playing and s._playing_since + 30 < time.time() and not s.player_process:
@@ -1173,15 +1183,17 @@ def _audio_processing_worker() -> None:
             if prediction:
                 for mdl_name, score in prediction.items():
                     # Alexa (alexa_v0.1) trabalha bem em ~0.45; o modelo customizado alfredo.onnx
-                    # exige score >= 0.92 em 2 frames consecutivos para cortar falsos positivos da TV.
+                    # dispara com confiança altíssima (>=0.96) ou 2 frames consecutivos >=0.88.
                     is_alexa = "alexa" in mdl_name.lower()
-                    mdl_threshold = cfg.alexa_threshold if is_alexa else max(cfg.oww_threshold, 0.92)
+                    mdl_threshold = cfg.alexa_threshold if is_alexa else cfg.oww_threshold
                     if score >= mdl_threshold:
-                        if not is_alexa:
+                        if not is_alexa and score < 0.96:
                             hits = getattr(s, "oww_alfredo_hits", 0) + 1
                             s.oww_alfredo_hits = hits
                             if hits < 2:
                                 continue
+                            s.oww_alfredo_hits = 0
+                        elif not is_alexa:
                             s.oww_alfredo_hits = 0
                         current_time = time.time()
                         last_wake_time = getattr(s, 'last_wake_time', 0)
@@ -1302,9 +1314,9 @@ def _process_recording_chunk(bytes_data: bytes) -> None:
         vad_raw_result = s.vad.is_speech(chunk, cfg.rate)
         rms = get_rms(chunk)
 
-        # BUG CORRIGIDO: exige VAD + energia acima do ruído calibrado no
-        # boot para considerar "fala real" (ver is_confirmed_speech acima).
-        is_speech = is_confirmed_speech(vad_raw_result, rms, s.noise_threshold)
+        # Durante a gravação (wake word já confirmada), usa 70% do threshold
+        # ambiente para não perder sílabas mais baixas da voz do usuário.
+        is_speech = is_confirmed_speech(vad_raw_result, rms, s.noise_threshold * 0.7)
 
         if is_speech:
             s.noise_gate_hold = cfg.noise_gate_hold_frames
@@ -1356,7 +1368,8 @@ def _process_recording_chunk(bytes_data: bytes) -> None:
     # o que cortava frases como "onde assistir o jogo do Fluminense".
     max_total = int(16 * cfg.rate / 160)  # 16s máximo (com dashcam incluso)
 
-    if s.has_spoken and s.silence_frames > max_silence:
+    min_live_frames = int(1.0 * cfg.rate / 160)  # Nunca corta antes de 1.0s de áudio novo
+    if s.has_spoken and live_frames >= min_live_frames and s.silence_frames > max_silence:
         log.info("⏹️ Silêncio detectado. Fim da gravação.")
         _finish_recording()
     elif not s.has_spoken and live_frames > timeout_frames:
