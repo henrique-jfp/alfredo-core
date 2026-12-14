@@ -20,13 +20,16 @@ class ListSkill(Skill):
         return name
 
     def _normalize_list_type(self, text: str) -> str:
-        """Garante que só usamos os tipos de lista esperados (compras, tarefas, ou compras_*)."""
+        """Garante que só usamos os tipos de lista esperados (compras, tarefas, ou compras_*).
+        Pedidos genéricos ("me envia a lista", "manda a lista padrão") sempre caem em 'compras'."""
         normalized = (text or "").strip().lower()
         if not normalized:
             return "compras"
 
         import unicodedata
         normalized = ''.join(c for c in unicodedata.normalize('NFD', normalized) if unicodedata.category(c) != 'Mn')
+        normalized = re.sub(r"[?!.,;:]", " ", normalized)
+        normalized = re.sub(r"\s+", " ", normalized).strip()
 
         if normalized == "compras" or normalized == "tarefas":
             return normalized
@@ -37,38 +40,78 @@ class ListSkill(Skill):
         if any(w in normalized for w in ("tarefa", "lembrete", "fazer")):
             return "tarefas"
 
-        _GENERIC_SHOPPING = {"compras", "compra", "geral", "padrao", "mercado", "feira", "supermercado", "dispensa", "despensa"}
+        # Remove sufixos/preenchimentos comuns de pedidos no WhatsApp/voz
+        cleaned = re.sub(
+            r"\b(?:no\s+whatsapp|no\s+wpp|no\s+zap|pelo\s+whatsapp|por\s+whatsapp|pra\s+mim|para\s+mim|por\s+favor|pfv|agora|aqui)\b",
+            " ",
+            normalized,
+        )
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+
+        _GENERIC_SHOPPING = {
+            "compras", "compra", "geral", "padrao", "principal", "normal",
+            "mercado", "feira", "supermercado", "dispensa", "despensa",
+            "a", "minha", "nossa", "sua", "toda", "completa", "inteira",
+        }
+        _NON_LIST_VERBS = {
+            "me", "envia", "enviar", "envie", "manda", "mandar", "mande",
+            "mostra", "mostrar", "mostre", "le", "ler", "leia", "ver", "veja",
+            "qual", "quais", "quero", "passa", "passar", "passe", "traz",
+            "apenas", "so", "somente", "lista", "listas", "a", "o", "de", "da", "do",
+        }
 
         # 1. "lista (de compras) chamada/com nome X"
-        match = re.search(r'(?:lista\s+(?:de\s+compras\s+)?)?(?:chamada|com\s+nome(?:\s+de)?|nomeada)\s+([a-z0-9_ ]+?)(?:\s+(?:e\s+(?:adicion|coloc|poe|inclui)|com\s+o\s+item)|$)', normalized)
+        match = re.search(r'(?:lista\s+(?:de\s+compras\s+)?)?(?:chamada|com\s+nome(?:\s+de)?|nomeada)\s+([a-z0-9_ ]+?)(?:\s+(?:e\s+(?:adicion|coloc|poe|inclui)|com\s+o\s+item)|$)', cleaned)
         if match:
             slug = self._slugify_list_name(match.group(1))
             if slug and slug not in _GENERIC_SHOPPING:
                 return f"compras_{slug}"
 
         # 2. "compras de/para/do/da X"
-        match = re.search(r'(?:lista\s+(?:de\s+)?)?compras?\s+(?:de|para\s+o|para\s+a|para|pro|pra|do|da)\s+([a-z0-9_ ]+?)(?:\s+(?:e\s+(?:adicion|coloc|poe|inclui))|$)', normalized)
+        match = re.search(r'(?:lista\s+(?:de\s+)?)?compras?\s+(?:de|para\s+o|para\s+a|para|pro|pra|do|da)\s+([a-z0-9_ ]+?)(?:\s+(?:e\s+(?:adicion|coloc|poe|inclui))|$)', cleaned)
         if match:
             slug = self._slugify_list_name(match.group(1))
             if slug and slug not in _GENERIC_SHOPPING:
                 return f"compras_{slug}"
 
         # 3. "lista do shopping", "lista da viagem", "nova lista reforma"
-        match = re.search(r'(?:nova\s+)?lista\s+(?:(?:de|para\s+o|para\s+a|para|pro|pra|do|da)\s+)?([a-z0-9_ ]+?)(?:\s+(?:e\s+(?:adicion|coloc|poe|inclui))|$)', normalized)
+        match = re.search(r'(?:nova\s+)?lista\s+(?:(?:de|para\s+o|para\s+a|para|pro|pra|do|da)\s+)?([a-z0-9_ ]+?)(?:\s+(?:e\s+(?:adicion|coloc|poe|inclui))|$)', cleaned)
         if match:
-            slug = self._slugify_list_name(match.group(1))
+            candidate_words = [w for w in match.group(1).split() if w not in _NON_LIST_VERBS]
+            slug = self._slugify_list_name(" ".join(candidate_words))
             if slug and slug not in _GENERIC_SHOPPING and slug not in ("tarefas", "lembretes", "fazer", "tarefa"):
                 return f"compras_{slug}"
 
-        if any(w in normalized for w in ("compra", "mercado", "feira", "supermercado", "dispensa", "despensa")):
+        if any(w in cleaned for w in ("compra", "mercado", "feira", "supermercado", "dispensa", "despensa", "padrao", "principal")):
+            return "compras"
+
+        # Se a frase inteira só contém verbos/palavras genéricas ("me envia a lista"), usa a lista padrão
+        meaningful = [w for w in cleaned.split() if w not in _NON_LIST_VERBS]
+        if not meaningful:
             return "compras"
 
         # 4. Se o Gemini passou diretamente um nome curto de lista específica (ex: "reforma", "churrasco", "shopee")
-        slug = self._slugify_list_name(normalized)
-        if slug and len(slug.split("_")) <= 4 and slug not in _GENERIC_SHOPPING:
+        slug = self._slugify_list_name(" ".join(meaningful))
+        if slug and len(slug.split("_")) <= 3 and slug not in _GENERIC_SHOPPING:
             return f"compras_{slug}"
 
         return "compras"
+
+    @staticmethod
+    def _format_whatsapp_list(list_type: str, items_db) -> str:
+        """Formata lista para WhatsApp sempre em linhas com checkbox + link da checklist interativa."""
+        from core.api.checklist import build_checklist_url, format_list_title
+
+        icon, title = format_list_title(list_type)
+        total = len(items_db)
+        lines = "\n".join(f"☐ {i.content}" for i in items_db)
+        checklist_url = build_checklist_url(list_type)
+        return (
+            f"{icon} *{title}* ({total} {'item' if total == 1 else 'itens'})\n\n"
+            f"{lines}\n\n"
+            f"✅ *Abrir checklist (marcar e sincronizar):*\n"
+            f"{checklist_url}"
+        )
 
     def can_handle(self, intent: str, text: str) -> bool:
         return intent == "LIST"
@@ -182,14 +225,15 @@ class ListSkill(Skill):
         action = kwargs.get("action")
         
         _text = kwargs.get("_text", "")
-        if "list_type" in kwargs:
+        if kwargs.get("list_type"):
             list_type = self._normalize_list_type(kwargs["list_type"])
         elif _text:
             list_type = self._normalize_list_type(_text)
         else:
-            list_type = "tarefas"
+            list_type = "compras"
             
         items = kwargs.get("items", [])
+        is_whatsapp = context.get("source") == "whatsapp"
         
         if not db or not room_id:
             return {"error": "Sem contexto de banco ou sala", "direct_response": "Tive um problema ao acessar o banco de dados."}
@@ -210,7 +254,7 @@ class ListSkill(Skill):
         elif action == "read":
             items_db = db.query(models.ListItem).filter(
                 models.ListItem.list_type == list_type
-            ).all()
+            ).order_by(models.ListItem.id.asc()).all()
             if not items_db:
                 return {
                     "list_content": [],
@@ -218,6 +262,11 @@ class ListSkill(Skill):
                     "direct_response": f"Sua lista de {list_type} está vazia."
                 }
             names = [i.content for i in items_db]
+            if is_whatsapp:
+                return {
+                    "list_content": names,
+                    "direct_response": self._format_whatsapp_list(list_type, items_db),
+                }
             if len(names) > 1:
                 text = ", ".join(names[:-1]) + " e " + names[-1]
             else:
@@ -230,16 +279,22 @@ class ListSkill(Skill):
         elif action == "send":
             items_db = db.query(models.ListItem).filter(
                 models.ListItem.list_type == list_type
-            ).all()
+            ).order_by(models.ListItem.id.asc()).all()
             if not items_db:
                 return {
                     "list_content": [],
                     "direct_response": f"Sua lista de {list_type} está vazia, nada para enviar."
                 }
+            wa_msg = self._format_whatsapp_list(list_type, items_db)
+            # Se o pedido já veio pelo WhatsApp, responde diretamente no mesmo chat
+            # com a lista formatada + link da checklist interativa (sem duplicar).
+            if is_whatsapp:
+                return {
+                    "status": "success",
+                    "list_content": [i.content for i in items_db],
+                    "direct_response": wa_msg,
+                }
             friendly_name = list_type.replace("compras_", "compras — ").replace("_", " ")
-            icon = "📝" if list_type == "tarefas" else "🛒"
-            bullets = "\n".join(f"• {i.content}" for i in items_db)
-            wa_msg = f"{icon} *Lista de {friendly_name}*\n\n{bullets}"
             try:
                 from core.services import whatsapp_notifier as wa
                 sent = wa.send_to_residents(db, wa_msg, category="lists")
@@ -247,7 +302,7 @@ class ListSkill(Skill):
                     return {
                         "status": "success",
                         "sent_count": sent,
-                        "direct_response": f"Enviei a lista de {friendly_name} no WhatsApp para {sent} morador{'es' if sent > 1 else ''}.",
+                        "direct_response": f"Enviei a lista de {friendly_name} com o link da checklist no WhatsApp para {sent} morador{'es' if sent > 1 else ''}.",
                     }
                 return {
                     "status": "no_recipients",

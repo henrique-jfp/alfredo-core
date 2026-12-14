@@ -304,9 +304,21 @@ class TVSkill:
         if target_room:
             t_room = target_room.lower()
             if "sala" in t_room:
-                config = db.query(models.TVConfig).filter(or_(models.TVConfig.room_id == "ROOM_SALA", models.TVConfig.room_id == "sala")).first()
+                config = db.query(models.TVConfig).filter(
+                    or_(
+                        models.TVConfig.room_id == "ROOM_LIVING",
+                        models.TVConfig.room_id == "ROOM_SALA",
+                        models.TVConfig.room_id == "sala",
+                    )
+                ).first()
             elif "quarto" in t_room:
-                config = db.query(models.TVConfig).filter(or_(models.TVConfig.room_id == "ROOM_BEDROOM", models.TVConfig.room_id == "quarto")).first()
+                config = db.query(models.TVConfig).filter(
+                    or_(
+                        models.TVConfig.room_id == "ROOM_BEDROOM_MASTER",
+                        models.TVConfig.room_id == "ROOM_BEDROOM",
+                        models.TVConfig.room_id == "quarto",
+                    )
+                ).first()
             elif "escritorio" in t_room or "escritório" in t_room:
                 config = db.query(models.TVConfig).filter(or_(models.TVConfig.room_id == "ROOM_OFFICE", models.TVConfig.room_id == "escritorio")).first()
             else:

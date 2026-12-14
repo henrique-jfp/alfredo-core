@@ -517,7 +517,9 @@ from core.api.tuya_router import router as tuya_router
 app.include_router(tuya_router)
 
 from core.api.whatsapp import router as whatsapp_router
+from core.api.checklist import router as checklist_router
 app.include_router(whatsapp_router, prefix="/api/whatsapp")
+app.include_router(checklist_router)
 
 @app.get("/api/audio/{filename}")
 def get_audio(filename: str):
