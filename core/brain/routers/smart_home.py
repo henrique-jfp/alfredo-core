@@ -79,7 +79,12 @@ _ACTIONS_OFF = frozenset({
     "desliga", "desligue", "desligar", "apaga", "apague", "apagar",
     "desativa", "desative", "desativar", "fecha", "feche", "fechar",
     "tira", "tire", "tirar", "remove", "remova", "remover",
-    "para", "pare", "parar",
+    "pare", "parar",
+})
+_WORDS_LIST_GUARD = frozenset({
+    "lista", "listas", "adicionar", "adicione", "adiciona",
+    "incluir", "inclua", "inclui", "anotar", "anote", "anota",
+    "comprar", "compras", "criar", "cria", "crie",
 })
 _ACTIONS_TOGGLE = frozenset({"alterna", "alternar"})
 
@@ -413,6 +418,10 @@ def _parse_smart_home(text: str) -> list[dict] | None:
 
     # Remove prefixos de wake-word ("alexa", "alex", "alfredo", etc.)
     text = re.sub(r"^(alexa?|alfredo?|ok google|hey google|ei google)\b[,.]?\s*", "", text)
+
+    # Nunca roubar comandos de lista (ex.: "criar lista e adicionar ventilador de lâmpada")
+    if _has_any(text, _WORDS_LIST_GUARD):
+        return None
 
     # Verifica complexidade: se tem vários cômodos na mesma frase, delega pro LLM.
     # _ROOM_MAP já está ordenado do nome mais longo para o mais curto, então removemos

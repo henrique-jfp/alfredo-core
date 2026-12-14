@@ -1,7 +1,8 @@
 import os
 import re
+import difflib
 import logging
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 import requests
 from core.brain.skills.base import Skill
 from core.brain.memory import models
@@ -96,6 +97,98 @@ class ListSkill(Skill):
             return f"compras_{slug}"
 
         return "compras"
+
+    @staticmethod
+    def _singularize_slug(slug: str) -> str:
+        """Normaliza plural simples em português por token ('utilidades' -> 'utilidade')."""
+        tokens = []
+        for tok in slug.split("_"):
+            if len(tok) > 3 and tok.endswith("es") and tok not in ("tres", "meses"):
+                # 'utilidades' -> 'utilidade' (só tira o 's' se termina em 'des'/'tes'/'res' etc., ou 'es' genérico)
+                if tok.endswith(("des", "tes", "ces", "ges", "les", "nes", "pes", "ves")):
+                    tok = tok[:-1]
+                else:
+                    tok = tok[:-2]
+            elif len(tok) > 3 and tok.endswith("s"):
+                tok = tok[:-1]
+            tokens.append(tok)
+        return "_".join(tokens)
+
+    @staticmethod
+    def _friendly_title(list_type: str) -> str:
+        from core.api.checklist import format_list_title
+        _, title = format_list_title(list_type)
+        return title
+
+    def _get_existing_list_types(self, db) -> list[str]:
+        rows = db.query(models.ListItem.list_type).distinct().all()
+        return [r[0] for r in rows if r and r[0]]
+
+    def _resolve_existing_list_type(self, db, requested_type: str) -> Optional[str]:
+        """Resolve uma lista existente no banco tolerando singular/plural,
+        prefixo ('utilidades' -> 'utilidades_para_casa') e pequenos erros de digitação."""
+        existing = self._get_existing_list_types(db)
+        if not existing:
+            return None
+
+        # 1. Match exato
+        if requested_type in existing:
+            return requested_type
+
+        if not requested_type.startswith("compras_"):
+            return None
+
+        req_sub = requested_type[len("compras_"):]
+        req_sing = self._singularize_slug(req_sub)
+
+        custom_lists = [lt for lt in existing if lt.startswith("compras_")]
+        if not custom_lists:
+            return None
+
+        # 2. Match exato por singular/plural
+        for lt in custom_lists:
+            sub = lt[len("compras_"):]
+            if self._singularize_slug(sub) == req_sing:
+                return lt
+
+        # 3. Match por prefixo / palavra contida (ex: 'utilidades' -> 'utilidades_para_casa')
+        req_tokens = set(req_sing.split("_"))
+        prefix_matches = []
+        for lt in custom_lists:
+            sub = lt[len("compras_"):]
+            sub_sing = self._singularize_slug(sub)
+            sub_tokens = set(sub_sing.split("_"))
+            if (
+                sub_sing.startswith(req_sing)
+                or req_sing.startswith(sub_sing)
+                or req_tokens.issubset(sub_tokens)
+                or sub_tokens.issubset(req_tokens)
+            ):
+                prefix_matches.append(lt)
+        if len(prefix_matches) == 1:
+            return prefix_matches[0]
+
+        # 4. Match fuzzy (pequenos erros de digitação, ex: 'shoppe' -> 'shopee')
+        sub_map = {self._singularize_slug(lt[len("compras_"):]): lt for lt in custom_lists}
+        close = difflib.get_close_matches(req_sing, list(sub_map.keys()), n=1, cutoff=0.78)
+        if close:
+            return sub_map[close[0]]
+
+        return None
+
+    def _available_lists_text(self, db) -> str:
+        existing = self._get_existing_list_types(db)
+        if not existing:
+            return "Nenhuma lista com itens no momento."
+        names = [self._friendly_title(lt) for lt in sorted(existing)]
+        return ", ".join(names)
+
+    @staticmethod
+    def _is_explicit_create(text: str) -> bool:
+        if not text:
+            return False
+        low = text.lower()
+        return bool(re.search(r"\b(?:cria|criar|crie|nova\s+lista|novo\s+lista)\b", low))
 
     @staticmethod
     def _format_whatsapp_list(list_type: str, items_db) -> str:
@@ -237,55 +330,110 @@ class ListSkill(Skill):
         
         if not db or not room_id:
             return {"error": "Sem contexto de banco ou sala", "direct_response": "Tive um problema ao acessar o banco de dados."}
+
+        if action == "list_all":
+            existing = sorted(self._get_existing_list_types(db))
+            if not existing:
+                return {"lists": [], "direct_response": "Você ainda não tem nenhuma lista com itens."}
+            rows_info = []
+            for lt in existing:
+                cnt = db.query(models.ListItem).filter(models.ListItem.list_type == lt).count()
+                rows_info.append((lt, self._friendly_title(lt), cnt))
+            if is_whatsapp:
+                lines = "\n".join(
+                    f"• *{title}* ({cnt} {'item' if cnt == 1 else 'itens'})"
+                    for _, title, cnt in rows_info
+                )
+                return {
+                    "lists": [r[0] for r in rows_info],
+                    "direct_response": f"📋 *Suas listas atuais:*\n\n{lines}",
+                }
+            spoken = ", ".join(f"{title} com {cnt} {'item' if cnt == 1 else 'itens'}" for _, title, cnt in rows_info)
+            return {
+                "lists": [r[0] for r in rows_info],
+                "direct_response": f"Suas listas atuais são: {spoken}.",
+            }
             
         if action == "clear":
+            resolved = self._resolve_existing_list_type(db, list_type) or list_type
+            friendly = self._friendly_title(resolved)
             items_db = db.query(models.ListItem).filter(
-                models.ListItem.list_type == list_type
+                models.ListItem.list_type == resolved
             ).all()
             for item in items_db:
                 db.delete(item)
             db.commit()
             return {
                 "status": "success",
-                "message": f"Lista de {list_type} esvaziada.",
-                "direct_response": f"Pronto, sua lista de {list_type} foi esvaziada."
+                "message": f"{friendly} esvaziada.",
+                "direct_response": f"Pronto, a {friendly} foi esvaziada."
             }
             
         elif action == "read":
-            items_db = db.query(models.ListItem).filter(
-                models.ListItem.list_type == list_type
-            ).order_by(models.ListItem.id.asc()).all()
-            if not items_db:
+            resolved = self._resolve_existing_list_type(db, list_type)
+            if not resolved:
+                friendly = self._friendly_title(list_type)
+                if list_type.startswith("compras_"):
+                    avail = self._available_lists_text(db)
+                    return {
+                        "list_content": [],
+                        "direct_response": f"Não encontrei a *{friendly}*. Suas listas atuais são: {avail}." if is_whatsapp else f"Não encontrei a {friendly}. Suas listas atuais são: {avail}.",
+                    }
                 return {
                     "list_content": [],
-                    "message": f"Lista de {list_type} vazia",
-                    "direct_response": f"Sua lista de {list_type} está vazia."
+                    "message": f"{friendly} vazia",
+                    "direct_response": f"Sua {friendly} está vazia."
+                }
+            items_db = db.query(models.ListItem).filter(
+                models.ListItem.list_type == resolved
+            ).order_by(models.ListItem.id.asc()).all()
+            if not items_db:
+                friendly = self._friendly_title(resolved)
+                return {
+                    "list_content": [],
+                    "message": f"{friendly} vazia",
+                    "direct_response": f"Sua {friendly} está vazia."
                 }
             names = [i.content for i in items_db]
             if is_whatsapp:
                 return {
                     "list_content": names,
-                    "direct_response": self._format_whatsapp_list(list_type, items_db),
+                    "direct_response": self._format_whatsapp_list(resolved, items_db),
                 }
+            friendly = self._friendly_title(resolved)
             if len(names) > 1:
                 text = ", ".join(names[:-1]) + " e " + names[-1]
             else:
                 text = names[0]
             return {
                 "list_content": names,
-                "direct_response": f"Na sua lista de {list_type} tem: {text}."
+                "direct_response": f"Na sua {friendly} tem: {text}."
             }
 
         elif action == "send":
-            items_db = db.query(models.ListItem).filter(
-                models.ListItem.list_type == list_type
-            ).order_by(models.ListItem.id.asc()).all()
-            if not items_db:
+            resolved = self._resolve_existing_list_type(db, list_type)
+            if not resolved:
+                friendly = self._friendly_title(list_type)
+                if list_type.startswith("compras_"):
+                    avail = self._available_lists_text(db)
+                    return {
+                        "list_content": [],
+                        "direct_response": f"Não encontrei a *{friendly}*. Suas listas disponíveis são: {avail}." if is_whatsapp else f"Não encontrei a {friendly}. Suas listas disponíveis são: {avail}.",
+                    }
                 return {
                     "list_content": [],
-                    "direct_response": f"Sua lista de {list_type} está vazia, nada para enviar."
+                    "direct_response": f"Sua {friendly} está vazia, nada para enviar."
                 }
-            wa_msg = self._format_whatsapp_list(list_type, items_db)
+            items_db = db.query(models.ListItem).filter(
+                models.ListItem.list_type == resolved
+            ).order_by(models.ListItem.id.asc()).all()
+            if not items_db:
+                friendly = self._friendly_title(resolved)
+                return {
+                    "list_content": [],
+                    "direct_response": f"Sua {friendly} está vazia, nada para enviar."
+                }
+            wa_msg = self._format_whatsapp_list(resolved, items_db)
             # Se o pedido já veio pelo WhatsApp, responde diretamente no mesmo chat
             # com a lista formatada + link da checklist interativa (sem duplicar).
             if is_whatsapp:
@@ -294,7 +442,7 @@ class ListSkill(Skill):
                     "list_content": [i.content for i in items_db],
                     "direct_response": wa_msg,
                 }
-            friendly_name = list_type.replace("compras_", "compras — ").replace("_", " ")
+            friendly_name = self._friendly_title(resolved)
             try:
                 from core.services import whatsapp_notifier as wa
                 sent = wa.send_to_residents(db, wa_msg, category="lists")
@@ -302,7 +450,7 @@ class ListSkill(Skill):
                     return {
                         "status": "success",
                         "sent_count": sent,
-                        "direct_response": f"Enviei a lista de {friendly_name} com o link da checklist no WhatsApp para {sent} morador{'es' if sent > 1 else ''}.",
+                        "direct_response": f"Enviei a {friendly_name} com o link da checklist no WhatsApp para {sent} morador{'es' if sent > 1 else ''}.",
                     }
                 return {
                     "status": "no_recipients",
@@ -316,12 +464,13 @@ class ListSkill(Skill):
                 }
             
         elif action == "remove":
+            resolved = self._resolve_existing_list_type(db, list_type) or list_type
+            friendly = self._friendly_title(resolved)
             item_name = kwargs.get("item", "").strip()
             if not item_name and "item_name" in kwargs:
                 item_name = kwargs.get("item_name", "").strip()
                 
             if not item_name and _text:
-                import re
                 match = re.search(r'(?:remova|remover|apague|apagar|tire|tirar|exclua|excluir)\s+(.*)', _text.lower())
                 if match:
                     item_name = match.group(1).strip()
@@ -330,31 +479,58 @@ class ListSkill(Skill):
             if not item_name:
                 return {"error": "Nenhum item fornecido para remover", "direct_response": "Não entendi o nome do item que você quer remover."}
             item = db.query(models.ListItem).filter(
-                models.ListItem.list_type == list_type,
+                models.ListItem.list_type == resolved,
                 models.ListItem.content.ilike(f"%{item_name}%")
             ).first()
             if item:
                 db.delete(item)
                 db.commit()
-                return {"direct_response": f"Pronto, apaguei {item.content} da sua lista de {list_type}.", "status": "success"}
+                return {"direct_response": f"Pronto, apaguei {item.content} da {friendly}.", "status": "success"}
             else:
-                return {"direct_response": f"Não encontrei {item_name} na sua lista de {list_type}.", "status": "fail"}
+                return {"direct_response": f"Não encontrei {item_name} na {friendly}.", "status": "fail"}
 
-        elif action == "add":
+        elif action in ("add", "create"):
+            explicit_create = (action == "create") or self._is_explicit_create(_text)
+
+            # Tenta reaproveitar lista equivalente já existente (evita duplicar 'utilidade' e 'utilidades')
+            resolved_existing = self._resolve_existing_list_type(db, list_type)
+            target_list = resolved_existing or list_type
+            friendly = self._friendly_title(target_list)
+
+            # Regra: lista específica que ainda NÃO existe exige pedido explícito de criação
+            if target_list.startswith("compras_") and not resolved_existing and not explicit_create:
+                avail = self._available_lists_text(db)
+                short_label = target_list[len("compras_"):].replace("_", " ")
+                return {
+                    "status": "list_not_found",
+                    "direct_response": (
+                        f"A *{friendly}* ainda não existe. "
+                        f"Para criar, diga: \"Cria a lista {short_label} e adiciona ...\".\n"
+                        f"Listas atuais: {avail}."
+                    ) if is_whatsapp else (
+                        f"A {friendly} ainda não existe. Se quiser criar, peça para criar a lista {short_label}."
+                    ),
+                }
+
             if not items and "item_name" in kwargs:
-                import re
                 items_to_add = re.split(r'\s+e\s+também\s+|\s+e\s+tambem\s+|\s+e\s+|,\s*', kwargs["item_name"])
                 items = [i.strip() for i in items_to_add if i.strip()]
                 
-            if not items and _text:
-                direct = self._add_item(db, room_id, list_type, _text)
+            if not items and _text and action == "add":
+                direct = self._add_item(db, room_id, target_list, _text)
                 return {"status": "success", "direct_response": direct}
+
+            if not items and action == "create":
+                return {
+                    "status": "success",
+                    "direct_response": f"Pronto! Para finalizar a criação da *{friendly}*, me diga o primeiro item para adicionar nela." if is_whatsapp else f"Pronto, me diga o primeiro item para colocar na {friendly}.",
+                }
                 
             if not items:
                 return {"error": "Nenhum item fornecido para adicionar", "direct_response": "Não entendi o que você quer adicionar."}
             
             existing_items_db = db.query(models.ListItem).filter(
-                models.ListItem.list_type == list_type
+                models.ListItem.list_type == target_list
             ).all()
             existing_names_lower = [i.content.lower().strip() for i in existing_items_db]
             
@@ -367,7 +543,7 @@ class ListSkill(Skill):
                     already_exists.append(item)
                 else:
                     new_item = models.ListItem(
-                        list_type=list_type,
+                        list_type=target_list,
                         content=item,
                         room_id=room_id
                     )
@@ -376,12 +552,26 @@ class ListSkill(Skill):
                     existing_names_lower.append(item_lower)
                     
             db.commit()
-            
-            direct = f"Adicionei {' e '.join(added)} na sua lista de {list_type}." if added else ""
+
+            def _join_pt(lst: list[str]) -> str:
+                return lst[0] if len(lst) == 1 else ", ".join(lst[:-1]) + " e " + lst[-1]
+
+            if explicit_create and not resolved_existing and added:
+                prefix = f"Criei a *{friendly}* e adicionei {_join_pt(added)}." if is_whatsapp else f"Criei a {friendly} e adicionei {_join_pt(added)}."
+            elif added:
+                prefix = f"Adicionei {_join_pt(added)} na *{friendly}*." if is_whatsapp else f"Adicionei {_join_pt(added)} na {friendly}."
+            else:
+                prefix = ""
+
             if already_exists:
-                direct += f" {' e '.join(already_exists)} já estava na lista."
+                suf = f"{_join_pt(already_exists)} já {'estava' if len(already_exists) == 1 else 'estavam'} na lista."
+                direct = f"{prefix} {suf}".strip()
+            else:
+                direct = prefix
+
             return {
                 "status": "success",
+                "list_type": target_list,
                 "added_items": added,
                 "already_existing_items": already_exists,
                 "direct_response": direct

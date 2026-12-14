@@ -106,22 +106,34 @@ class AgentRouter:
                     },
                     {
                         "name": "manage_list",
-                        "description": "GERENCIAR LISTAS: use esta ferramenta OBRIGATORIAMENTE para adicionar, ler, remover, limpar ou enviar via WhatsApp itens em listas de 'compras' ou 'tarefas'. NÃO responda como texto — execute a ferramenta.",
+                        "description": (
+                            "GERENCIAR LISTAS: use esta ferramenta OBRIGATORIAMENTE para criar listas, listar todas as listas, "
+                            "adicionar, ler, remover, limpar ou enviar via WhatsApp itens em listas. NÃO responda como texto — execute a ferramenta.\n"
+                            "REGRAS:\n"
+                            "- Lista padrão (quando o usuário não especifica outra): use list_type='compras'.\n"
+                            "- Listas específicas (ex: utilidades, shopee, churrasco, farmácia): use list_type='compras_<nome>'.\n"
+                            "- Quando o usuário pedir para CRIAR uma nova lista (com ou sem itens), use action='create' com list_type='compras_<nome>' e items=[...].\n"
+                            "- Quando o usuário perguntar quais listas existem, use action='list_all'."
+                        ),
                         "parameters": {
                             "type": "object",
                             "properties": {
-                                "action": {"type": "string", "description": "Ação a realizar: 'add' (adicionar itens), 'read' (ler lista), 'remove' (remover/apagar itens), 'clear' (esvaziar/apagar TODA a lista), 'send' (enviar lista formatada no WhatsApp dos moradores)"},
+                                "action": {
+                                    "type": "string",
+                                    "description": "Ação: 'create' (criar nova lista específica, opcionalmente já com items), 'add' (adicionar itens), 'read' (ler lista), 'send' (enviar lista com checklist), 'remove' (remover itens), 'clear' (esvaziar lista), 'list_all' (listar todas as listas existentes)",
+                                    "enum": ["create", "add", "read", "send", "remove", "clear", "list_all"]
+                                },
                                 "list_type": {
                                     "type": "string",
-                                    "description": "O tipo de lista. Se for tarefa, use 'tarefas'. Se for compras gerais/despensa, use 'compras'. Se for uma lista de compras específica (ex: churrasco, mercado, shopping), use 'compras_nome' (ex: 'compras_churrasco', 'compras_shopping'). Não invente outras categorias (como 'lembretes')."
+                                    "description": "Tipo da lista: 'compras' (padrão), 'tarefas', ou 'compras_<nome>' para listas específicas (ex: 'compras_shopee', 'compras_utilidades')."
                                 },
                                 "items": {
                                     "type": "array", 
                                     "items": {"type": "string"},
-                                    "description": "Itens a adicionar ou remover (para ações 'add' e 'remove')"
+                                    "description": "Itens a adicionar ou remover (para ações 'create', 'add' e 'remove')"
                                 }
                             },
-                            "required": ["action", "list_type"]
+                            "required": ["action"]
                         }
                     },
                     {
