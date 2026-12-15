@@ -1337,7 +1337,10 @@ class AgentRouter:
 
                     logger.info(f"Enviando {len(tool_response_parts)} resultado(s) de ferramenta de volta para o Gemini...")
                     tool_start_time = time.time()
-                    tool_response = chat.send_message(tool_response_parts)
+                    tool_response = chat.send_message(
+                        tool_response_parts,
+                        tool_config={"function_calling_config": {"mode": "NONE"}},
+                    )
                     latency_ms += int((time.time() - tool_start_time) * 1000)
                     if tool_response.usage_metadata:
                         tokens += tool_response.usage_metadata.total_token_count
@@ -1457,7 +1460,8 @@ class AgentRouter:
                                     name=function_name,
                                     response={"result": tool_result_obj}
                                 )
-                            )
+                            ),
+                            tool_config={"function_calling_config": {"mode": "NONE"}},
                         )
                         return tool_response.text.strip()
                 return response.text.strip()
@@ -1785,8 +1789,12 @@ class AgentRouter:
             else:
                 # Segunda chamada ao Gemini para formatar a resposta da tool — TAMBÉM em streaming real
                 logger.info("Enviando resultado(s) da tool ao Gemini (stream)...")
-                # Mandar todas as partes de uma vez
-                tool_response_stream = await chat.send_message_async(tool_responses_list, stream=True)
+                # Mandar todas as partes de uma vez, proibindo novo tool call no 2º turno
+                tool_response_stream = await chat.send_message_async(
+                    tool_responses_list,
+                    stream=True,
+                    tool_config={"function_calling_config": {"mode": "NONE"}},
+                )
                 second_turn_yielded = False
 
                 async for chunk in tool_response_stream:

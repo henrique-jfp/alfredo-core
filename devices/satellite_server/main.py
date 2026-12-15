@@ -1357,18 +1357,18 @@ def _process_recording_chunk(bytes_data: bytes) -> None:
         # Nunca falou ainda — timeout para quem demorou a começar
         max_silence = int(3.5 * cfg.rate / 160)  # 3.5s sem fala = cancela
     elif live_frames < int(2.5 * cfg.rate / 160):
-        # Comandos curtos ("alexa liga a luz"): fecha rápido em 0.6s
-        max_silence = int(0.6 * cfg.rate / 160)
-    else:
-        # Frases mais longas: pausa natural de 0.85s
+        # Comandos curtos: 0.85s de tolerância para pausa natural após wake word
         max_silence = int(0.85 * cfg.rate / 160)
+    else:
+        # Frases mais longas: pausa natural de 0.9s
+        max_silence = int(0.9 * cfg.rate / 160)
     timeout_frames = int(20 * cfg.rate / 160) if s.session_mode else int(5 * cfg.rate / 160)
     # Aumentado de 8s para 16s porque live_frames INCLUI o dashcam buffer (~6s).
     # Com 8s, o usuário tinha apenas ~2s para falar o comando depois do wake word,
     # o que cortava frases como "onde assistir o jogo do Fluminense".
     max_total = int(16 * cfg.rate / 160)  # 16s máximo (com dashcam incluso)
 
-    min_live_frames = int(1.0 * cfg.rate / 160)  # Nunca corta antes de 1.0s de áudio novo
+    min_live_frames = int(1.8 * cfg.rate / 160)  # Nunca corta antes de 1.8s (evita cortar só "alexa")
     if s.has_spoken and live_frames >= min_live_frames and s.silence_frames > max_silence:
         log.info("⏹️ Silêncio detectado. Fim da gravação.")
         _finish_recording()
