@@ -19,6 +19,26 @@ import time as _time
 _ST_CACHE: dict = {}  # chave: (pat, device_id) → {"ok": bool, "reason": str, "ts": float}
 _ST_CACHE_TTL = 300   # 5 minutos
 
+# Cache da entidade media_player.* da TV no Home Assistant (evita listar /api/states a cada request)
+_HA_TV_CACHE: dict = {"entity_id": None, "ts": 0.0}
+_HA_TV_CACHE_TTL = 300
+
+
+def clear_smartthings_cache() -> None:
+    """Limpa caches de diagnóstico do SmartThings e da entidade HA."""
+    _ST_CACHE.clear()
+    _HA_TV_CACHE["entity_id"] = None
+    _HA_TV_CACHE["ts"] = 0.0
+
+
+def _broadcast_for_ip(ip: str | None) -> str:
+    """Deriva o endereço de broadcast /24 a partir do IP da TV (fallback 255.255.255.255)."""
+    if ip:
+        parts = ip.strip().split(".")
+        if len(parts) == 4 and all(p.isdigit() for p in parts):
+            return f"{parts[0]}.{parts[1]}.{parts[2]}.255"
+    return "255.255.255.255"
+
 # Mapeamento de apps para teclas de atalho do controle Samsung.
 # Estas são as teclas dedicadas presentes nos controles remotos
 # originais — muito mais confiáveis que launchApp via API para
@@ -39,26 +59,113 @@ _APP_SHORTCUTS = {
 }
 
 class SamsungTVManager:
-    def __init__(self, ip: str, mac: str = None, smartthings_pat: str = None, smartthings_device_id: str = None):
-        self.ip = ip
-        self.mac = mac
-        self.smartthings_pat = smartthings_pat
-        self.smartthings_device_id = smartthings_device_id
+    def __init__(
+        self,
+        ip: str,
+        mac: str = None,
+        smartthings_pat: str = None,
+        smartthings_device_id: str = None,
+        ha_entity_id: str = None,
+    ):
+        self.ip = (ip or "").strip()
+        self.mac = (mac or "").strip() or None
+        self.smartthings_pat = (smartthings_pat or "").strip() or None
+        self.smartthings_device_id = (smartthings_device_id or "").strip() or None
+        self.ha_entity_id = (ha_entity_id or "").strip() or None
         
         # Token storage for samsungtvws (saved locally to avoid prompting TV on every connection)
-        self.token_file = os.path.join(os.getcwd(), "tmp", f"samsung_tv_token_{ip.replace('.', '_')}.txt")
+        self.token_file = os.path.join(os.getcwd(), "tmp", f"samsung_tv_token_{self.ip.replace('.', '_')}.txt")
         # Ensure tmp dir exists
         os.makedirs(os.path.dirname(self.token_file), exist_ok=True)
         # Timeout de 15s para dar tempo de o usuário apertar "Permitir" na TV no primeiro acesso
-        self.tv = SamsungTVWS(host=ip, port=8002, token_file=self.token_file, timeout=15)
+        self.tv = SamsungTVWS(host=self.ip, port=8002, token_file=self.token_file, timeout=15)
+
+    def _get_ha_manager(self):
+        """Retorna HomeAssistantManager se configurado no ambiente, senão None."""
+        try:
+            from core.services.home_assistant import HomeAssistantManager
+            ha = HomeAssistantManager()
+            if ha.is_configured():
+                return ha
+        except Exception:
+            pass
+        return None
+
+    async def _resolve_ha_media_player(self) -> Optional[str]:
+        """Resolve a entidade media_player.* da TV Samsung no Home Assistant.
+
+        Ordem de prioridade:
+          1. self.ha_entity_id (explícito)
+          2. Variável de ambiente HOME_ASSISTANT_TV_ENTITY
+          3. Auto-descoberta em /api/states (com cache de 5 min), priorizando
+             entidades Samsung/Crystal/TV ou a única entidade media_player.* disponível.
+        """
+        if self.ha_entity_id:
+            return self.ha_entity_id
+
+        env_entity = os.getenv("HOME_ASSISTANT_TV_ENTITY", "").strip()
+        if env_entity:
+            return env_entity
+
+        ha = self._get_ha_manager()
+        if not ha:
+            return None
+
+        now = _time.monotonic()
+        if _HA_TV_CACHE["ts"] and (now - _HA_TV_CACHE["ts"]) < _HA_TV_CACHE_TTL:
+            return _HA_TV_CACHE["entity_id"]
+
+        try:
+            states = await asyncio.to_thread(ha.list_states)
+        except Exception as e:
+            logger.debug(f"Home Assistant indisponível ao buscar media_player da TV: {e}")
+            return None
+
+        media_players = [
+            s for s in (states or [])
+            if isinstance(s, dict) and str(s.get("entity_id", "")).startswith("media_player.")
+        ]
+
+        chosen = None
+        for s in media_players:
+            eid = s.get("entity_id", "").lower()
+            fname = str((s.get("attributes") or {}).get("friendly_name", "")).lower()
+            if any(k in eid or k in fname for k in ("samsung", "crystal", "uhd", "qled", "tv")):
+                chosen = s.get("entity_id")
+                break
+
+        if not chosen and len(media_players) == 1:
+            chosen = media_players[0].get("entity_id")
+
+        _HA_TV_CACHE["entity_id"] = chosen
+        _HA_TV_CACHE["ts"] = now
+        if chosen:
+            logger.info(f"TV Samsung vinculada à entidade Home Assistant: {chosen}")
+        return chosen
+
+    async def _ha_call(self, method_name: str, *args, **kwargs) -> bool:
+        """Executa uma operação na entidade media_player.* da TV via Home Assistant."""
+        ha = self._get_ha_manager()
+        if not ha:
+            return False
+        entity_id = await self._resolve_ha_media_player()
+        if not entity_id:
+            return False
+        try:
+            method = getattr(ha, method_name)
+            await asyncio.to_thread(method, entity_id, *args, **kwargs)
+            return True
+        except Exception as e:
+            logger.warning(f"Falha no controle da TV via Home Assistant ({method_name} em {entity_id}): {e}")
+            return False
 
     async def power_on(self):
-        """Tenta ligar a TV via SmartThings (Nível 1) ou Wake-on-LAN (Nível 2).
+        """Tenta ligar a TV via SmartThings (Nível 1), Home Assistant (Nível 2) ou Wake-on-LAN (Nível 3).
         
-        Retorna True se um comando ABSOLUTO de ligar foi disparado (SmartThings
-        confirmado ou magic packet WOL enviado). O chamador usa esse retorno
-        para decidir se ainda precisa (ou não) recorrer ao botão de controle
-        remoto local, que é um TOGGLE e pode desligar a TV de volta.
+        Retorna True se um comando ABSOLUTO de ligar foi confirmado (SmartThings
+        ou Home Assistant). Quando apenas WOL é enviado (best-effort UDP sem
+        confirmação), retorna False se a TV ainda responder na rede em standby,
+        permitindo fallback seguro quando apropriado; caso contrário retorna True.
         """
         if await self._ensure_smartthings():
             try:
@@ -69,12 +176,23 @@ class SamsungTVManager:
                 if response.status_code == 200:
                     logger.info("Sinal Power On enviado via SmartThings.")
                     return True
+                logger.warning(f"SmartThings Power On respondeu HTTP {response.status_code}: {response.text[:200]}")
             except Exception as e:
                 logger.error(f"Erro no Power On via SmartThings: {e}")
 
+        if await self._ha_call("turn_on"):
+            logger.info("Sinal Power On enviado via Home Assistant (media_player.turn_on).")
+            return True
+
         if self.mac:
-            send_magic_packet(self.mac, ip_address="192.168.0.255")
-            logger.info("Magic packet (WOL) enviado para ligar a TV (broadcast 192.168.0.255).")
+            broadcast = _broadcast_for_ip(self.ip)
+            send_magic_packet(self.mac, ip_address=broadcast)
+            if self.ip:
+                try:
+                    send_magic_packet(self.mac, ip_address=self.ip)
+                except Exception:
+                    pass
+            logger.info(f"Magic packet (WOL) enviado para ligar a TV (broadcast {broadcast}).")
             return True
 
         return False
@@ -210,7 +328,7 @@ class SamsungTVManager:
         return ok
 
     async def power_off(self):
-        """Desliga a TV via SmartThings (Nível 1) ou controle remoto (Nível 2)."""
+        """Desliga a TV via SmartThings (Nível 1), Home Assistant (Nível 2) ou controle remoto (Nível 3)."""
         if await self._ensure_smartthings():
             try:
                 url = f"https://api.smartthings.com/v1/devices/{self.smartthings_device_id}/commands"
@@ -220,8 +338,13 @@ class SamsungTVManager:
                 if response.status_code == 200:
                     logger.info("Sinal Power Off enviado via SmartThings.")
                     return True
+                logger.warning(f"SmartThings Power Off respondeu HTTP {response.status_code}: {response.text[:200]}")
             except Exception as e:
                 logger.error(f"Erro no Power Off via SmartThings: {e}")
+
+        if await self._ha_call("turn_off"):
+            logger.info("Sinal Power Off enviado via Home Assistant (media_player.turn_off).")
+            return True
 
         logger.info("Enviando KEY_POWER para desligar a TV via rede local.")
         return await self._run_local_command(self.tv.send_key, "KEY_POWER")
@@ -270,9 +393,13 @@ class SamsungTVManager:
             except Exception as e:
                 logger.error(f"Erro ao definir mute via SmartThings: {e}")
 
+        if await self._ha_call("media_player_mute", mute):
+            logger.info(f"Mute={mute} definido via Home Assistant (comando absoluto, sem toggle).")
+            return True
+
         if not allow_toggle_fallback:
             logger.info(
-                f"Ignorando auto-mute={mute} (SmartThings indisponível; KEY_MUTE toggle bloqueado para evitar loop na TV)."
+                f"Ignorando auto-mute={mute} (SmartThings e Home Assistant indisponíveis; KEY_MUTE toggle bloqueado para evitar loop na TV)."
             )
             return False
 
@@ -312,7 +439,11 @@ class SamsungTVManager:
             except Exception as e:
                 logger.error(f"Erro ao setar volume via SmartThings: {e}")
 
-        logger.warning(f"Volume {volume}: SmartThings falhou. "
+        if await self._ha_call("media_player_set_volume", volume):
+            logger.info(f"Volume setado para {volume} via Home Assistant.")
+            return True
+
+        logger.warning(f"Volume {volume}: SmartThings e Home Assistant falharam. "
                        "O satélite deve tratar este comando offline.")
         return False
 
@@ -420,9 +551,30 @@ class SamsungTVManager:
         return False
 
     async def get_status(self):
-        """Verifica o status atual da TV e informações de rede."""
+        """Verifica o status atual da TV e informações de rede.
+
+        Cruza o retorno local (porta 8001) com o estado do Home Assistant
+        (media_player.*), pois modelos Samsung Crystal UHD em standby podem
+        continuar reportando PowerState='on' na porta 8001 mesmo com a tela
+        desligada.
+        """
         info = await self._run_local_command(self.tv.rest_device_info)
-        return info if info is not self._LOCAL_FAIL else {"status": "offline"}
+        result = info if isinstance(info, dict) and info is not self._LOCAL_FAIL else {"status": "offline"}
+
+        ha = self._get_ha_manager()
+        if ha:
+            entity_id = await self._resolve_ha_media_player()
+            if entity_id:
+                ha_st = await asyncio.to_thread(ha.get_state, entity_id)
+                if isinstance(ha_st, dict) and ha_st.get("state"):
+                    ha_state = str(ha_st.get("state")).lower()
+                    result["ha_entity_id"] = entity_id
+                    result["ha_state"] = ha_state
+                    if ha_state == "off":
+                        device_block = dict(result.get("device") or {})
+                        device_block["PowerState"] = "off"
+                        result["device"] = device_block
+        return result
 
     async def get_app_list(self):
         """Obtém a lista de aplicativos instalados na TV (com seus IDs)."""

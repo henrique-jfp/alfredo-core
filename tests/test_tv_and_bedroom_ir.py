@@ -1,0 +1,277 @@
+"""Testes de regressão para TV da sala (Samsung + Home Assistant fallback)
+e TV do quarto (Hub IR/RF via cenas do Home Assistant)."""
+import os
+import sys
+import unittest
+from unittest.mock import MagicMock, patch
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from core.brain.memory import models
+from core.brain.memory.database import Base
+from core.brain.semantic_router import FastSemanticRouter
+from core.brain.skills.smart_home_skill import SmartHomeSkill
+from core.brain.skills.tv_skill import TVSkill
+from core.services.samsung_tv import SamsungTVManager, clear_smartthings_cache
+
+
+def _make_memory_db():
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(bind=engine)
+    Session = sessionmaker(bind=engine)
+    db = Session()
+    db.add_all([
+        models.Room(room_id="ROOM_LIVING", name="Sala"),
+        models.Room(room_id="ROOM_BEDROOM_MASTER", name="Quarto Casal"),
+        models.Room(room_id="ROOM_OFFICE", name="Escritório"),
+    ])
+    db.add_all([
+        models.SmartDevice(
+            entity_id="scene.luz_sala",
+            friendly_name="Luz da Sala",
+            device_type="light",
+            room_id="ROOM_LIVING",
+            is_active=True,
+        ),
+        models.SmartDevice(
+            entity_id="scene.luz_casal",
+            friendly_name="Luz Quarto Casal",
+            device_type="light",
+            room_id="ROOM_BEDROOM_MASTER",
+            is_active=True,
+        ),
+        models.SmartDevice(
+            entity_id="scene.ventilador_3_casal",
+            friendly_name="Ventilador 3 Casal",
+            device_type="fan",
+            room_id="ROOM_BEDROOM_MASTER",
+            is_active=True,
+        ),
+        models.SmartDevice(
+            entity_id="scene.ligar_desligar_tv_quarto_casal",
+            friendly_name="TV Casal",
+            device_type="tv",
+            room_id="ROOM_BEDROOM_MASTER",
+            is_active=True,
+        ),
+    ])
+    db.commit()
+    return db
+
+
+class TestSamsungTVHomeAssistantFallback(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        clear_smartthings_cache()
+
+    @patch("core.services.samsung_tv.requests.get")
+    @patch("core.services.home_assistant.HomeAssistantManager")
+    async def test_power_on_uses_ha_when_smartthings_401(self, mock_ha_cls, mock_get):
+        mock_get.return_value = MagicMock(status_code=401)
+        ha_inst = MagicMock()
+        ha_inst.is_configured.return_value = True
+        ha_inst.list_states.return_value = [
+            {"entity_id": "media_player.50_crystal_uhd", "state": "off", "attributes": {"friendly_name": '50" Crystal UHD'}}
+        ]
+        mock_ha_cls.return_value = ha_inst
+
+        tv = SamsungTVManager(
+            ip="192.168.0.2",
+            mac="cc:20:ac:a0:74:b2",
+            smartthings_pat="expired-pat",
+            smartthings_device_id="dev-123",
+        )
+        ok = await tv.power_on()
+        self.assertTrue(ok)
+        ha_inst.turn_on.assert_called_once_with("media_player.50_crystal_uhd")
+
+    @patch("core.services.samsung_tv.requests.get")
+    @patch("core.services.home_assistant.HomeAssistantManager")
+    async def test_auto_mute_uses_ha_absolute_when_smartthings_401(self, mock_ha_cls, mock_get):
+        mock_get.return_value = MagicMock(status_code=401)
+        ha_inst = MagicMock()
+        ha_inst.is_configured.return_value = True
+        ha_inst.list_states.return_value = [
+            {"entity_id": "media_player.50_crystal_uhd", "state": "on", "attributes": {"friendly_name": '50" Crystal UHD'}}
+        ]
+        mock_ha_cls.return_value = ha_inst
+
+        tv = SamsungTVManager(
+            ip="192.168.0.2",
+            smartthings_pat="expired-pat",
+            smartthings_device_id="dev-123",
+        )
+        ok = await tv.set_mute(True, allow_toggle_fallback=False)
+        self.assertTrue(ok)
+        ha_inst.media_player_mute.assert_called_once_with("media_player.50_crystal_uhd", True)
+
+    @patch("core.services.home_assistant.HomeAssistantManager")
+    async def test_get_status_overrides_false_powerstate_on_when_ha_says_off(self, mock_ha_cls):
+        ha_inst = MagicMock()
+        ha_inst.is_configured.return_value = True
+        ha_inst.list_states.return_value = [
+            {"entity_id": "media_player.50_crystal_uhd", "state": "off", "attributes": {"friendly_name": '50" Crystal UHD'}}
+        ]
+        ha_inst.get_state.return_value = {"entity_id": "media_player.50_crystal_uhd", "state": "off"}
+        mock_ha_cls.return_value = ha_inst
+
+        tv = SamsungTVManager(ip="192.168.0.2")
+        with patch.object(tv, "_run_local_command", return_value={"device": {"PowerState": "on"}}):
+            status = await tv.get_status()
+        self.assertEqual(status["ha_state"], "off")
+        self.assertEqual(status["device"]["PowerState"], "off")
+
+
+class TestTVAndBedroomRouting(unittest.TestCase):
+    def setUp(self):
+        self.db = _make_memory_db()
+        self.router = FastSemanticRouter()
+
+    def tearDown(self):
+        self.db.close()
+
+    def test_tv_skill_never_skips_power_on_on_false_powerstate_on(self):
+        self.db.add(models.TVConfig(
+            room_id="ROOM_LIVING",
+            ip_address="192.168.0.2",
+            mac_address="cc:20:ac:a0:74:b2",
+        ))
+        self.db.commit()
+
+        with patch("core.brain.skills.tv_skill.SamsungTVManager") as mock_tv_cls:
+            inst = MagicMock()
+
+            async def fake_status():
+                return {"device": {"PowerState": "on"}}
+
+            async def fake_power_on():
+                return True
+
+            inst.get_status.side_effect = fake_status
+            inst.power_on.side_effect = fake_power_on
+            mock_tv_cls.return_value = inst
+
+            res = TVSkill().execute_tool(
+                {"actions": [{"action": "power_on"}]},
+                {"db": self.db, "room_id": "ROOM_LIVING"},
+            )
+            self.assertEqual(res, "Ok!")
+            inst.power_on.assert_called_once()
+
+    def test_tv_skill_reports_warning_when_power_on_fails(self):
+        self.db.add(models.TVConfig(room_id="ROOM_LIVING", ip_address="192.168.0.2"))
+        self.db.commit()
+
+        with patch("core.brain.skills.tv_skill.SamsungTVManager") as mock_tv_cls:
+            inst = MagicMock()
+            inst._LOCAL_FAIL = object()
+
+            async def fake_status():
+                return {"status": "offline"}
+
+            async def fake_power_on():
+                return False
+
+            inst.get_status.side_effect = fake_status
+            inst.power_on.side_effect = fake_power_on
+            mock_tv_cls.return_value = inst
+
+            res = TVSkill().execute_tool(
+                {"actions": [{"action": "power_on"}]},
+                {"db": self.db, "room_id": "ROOM_LIVING"},
+            )
+            self.assertIn("Não consegui ligar a TV", res)
+
+    def test_tv_skill_prioritizes_room_living_over_legacy_room_sala(self):
+        self.db.add_all([
+            models.TVConfig(room_id="ROOM_SALA", ip_address="192.168.0.99", smartthings_pat="old-pat"),
+            models.TVConfig(room_id="ROOM_LIVING", ip_address="192.168.0.2", smartthings_pat="new-pat"),
+        ])
+        self.db.commit()
+
+        with patch("core.brain.skills.tv_skill.SamsungTVManager") as mock_tv_cls:
+            inst = MagicMock()
+
+            async def fake_status():
+                return {"status": "offline"}
+
+            async def fake_power_on():
+                return True
+
+            inst.get_status.side_effect = fake_status
+            inst.power_on.side_effect = fake_power_on
+            mock_tv_cls.return_value = inst
+
+            TVSkill().execute_tool(
+                {"actions": [{"action": "power_on", "target_room": "sala"}]},
+                {"db": self.db, "room_id": "ROOM_BEDROOM_MASTER"},
+            )
+            self.assertEqual(mock_tv_cls.call_args.kwargs["ip"], "192.168.0.2")
+            self.assertEqual(mock_tv_cls.call_args.kwargs["smartthings_pat"], "new-pat")
+
+    @patch("core.brain.skills.smart_home_skill._execute_ha_calls", return_value=(1, 0))
+    def test_bedroom_tv_without_room_name_delegates_to_ir_scene(self, mock_ha_exec):
+        """Estando em ROOM_BEDROOM_MASTER (ex: WhatsApp do Henrique), 'liga a televisão'
+        deve acionar a cena IR do quarto e NÃO cair na TV Samsung da sala."""
+        self.db.add(models.TVConfig(room_id="ROOM_LIVING", ip_address="192.168.0.2"))
+        self.db.commit()
+
+        match = self.router.match("liga a televisão")
+        self.assertIsNotNone(match)
+        tool_name, tool_args, _ = match
+        self.assertEqual(tool_name, "manage_tv")
+
+        res = TVSkill().execute_tool(
+            tool_args,
+            {"db": self.db, "room_id": "ROOM_BEDROOM_MASTER", "source": "whatsapp"},
+        )
+        self.assertEqual(res, "Ok.")
+        mock_ha_exec.assert_called_once()
+        jobs = mock_ha_exec.call_args[0][0]
+        self.assertEqual(jobs[0]["entity_id"], "scene.ligar_desligar_tv_quarto_casal")
+
+    @patch("core.brain.skills.smart_home_skill._execute_ha_calls", return_value=(3, 0))
+    def test_compound_bedroom_command_includes_ir_tv(self, mock_ha_exec):
+        """'liga a luz, ventilador no 3 e liga a televisão' em ROOM_BEDROOM_MASTER
+        deve incluir a TV do quarto no lote."""
+        match = self.router.match("liga a luz ventilador no 3 e liga a televisão")
+        self.assertIsNotNone(match)
+        tool_name, tool_args, _ = match
+        self.assertEqual(tool_name, "manage_smart_device")
+
+        res = SmartHomeSkill().execute_tool(
+            tool_args,
+            {"db": self.db, "room_id": "ROOM_BEDROOM_MASTER", "source": "whatsapp"},
+        )
+        self.assertEqual(res["status"], "success")
+        jobs = mock_ha_exec.call_args[0][0]
+        entities = {j["entity_id"] for j in jobs}
+        self.assertIn("scene.luz_casal", entities)
+        self.assertIn("scene.ventilador_3_casal", entities)
+        self.assertIn("scene.ligar_desligar_tv_quarto_casal", entities)
+
+    @patch("core.brain.skills.smart_home_skill._execute_ha_calls", return_value=(1, 0))
+    @patch("core.brain.skills.tv_skill.TVSkill.execute_tool", return_value="Ok!")
+    def test_compound_living_room_command_delegates_samsung_tv(self, mock_tv_exec, mock_ha_exec):
+        """'desliga a luz da sala e a televisão' deve desligar a luz via HA e delegar a TV à TVSkill."""
+        match = self.router.match("desliga a luz da sala e a televisão")
+        self.assertIsNotNone(match)
+        tool_name, tool_args, _ = match
+        self.assertEqual(tool_name, "manage_smart_device")
+
+        res = SmartHomeSkill().execute_tool(
+            tool_args,
+            {"db": self.db, "room_id": "ROOM_LIVING", "source": "whatsapp"},
+        )
+        self.assertEqual(res["status"], "success")
+        mock_ha_exec.assert_called_once()
+        mock_tv_exec.assert_called_once()
+        tv_args = mock_tv_exec.call_args[0][0]
+        self.assertEqual(tv_args["action"], "power_off")
+        self.assertEqual(tv_args["target_room"], "ROOM_LIVING")
+
+
+if __name__ == "__main__":
+    unittest.main()

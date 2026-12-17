@@ -6,9 +6,20 @@ from pydantic import BaseModel
 
 from core.brain.memory.database import get_db
 from core.brain.memory import models
-from core.services.samsung_tv import SamsungTVManager
+from core.services.samsung_tv import SamsungTVManager, clear_smartthings_cache
 
 router = APIRouter(prefix="/api/tv", tags=["tv"])
+
+
+def _find_tv_config(room_id: str, db: Session):
+    """Busca TVConfig com prioridade para ROOM_LIVING quando um alias de sala é usado."""
+    r = (room_id or "").strip()
+    if r.lower() in ("sala", "room_sala", "room_living", "sala de estar"):
+        for candidate in ("ROOM_LIVING", "ROOM_SALA", "sala"):
+            cfg = db.query(models.TVConfig).filter(models.TVConfig.room_id == candidate).first()
+            if cfg:
+                return cfg
+    return db.query(models.TVConfig).filter(models.TVConfig.room_id == r).first()
 
 class TVConfigRequest(BaseModel):
     room_id: str
@@ -38,15 +49,16 @@ def save_tv_config(req: TVConfigRequest, db: Session = Depends(get_db)):
         config = models.TVConfig(room_id=req.room_id)
         db.add(config)
     
-    config.ip_address = req.ip_address
-    config.mac_address = req.mac_address
-    config.smartthings_pat = req.smartthings_pat
-    config.smartthings_device_id = req.smartthings_device_id
+    config.ip_address = req.ip_address.strip() if req.ip_address else None
+    config.mac_address = req.mac_address.strip() if req.mac_address else None
+    config.smartthings_pat = req.smartthings_pat.strip() if req.smartthings_pat else None
+    config.smartthings_device_id = req.smartthings_device_id.strip() if req.smartthings_device_id else None
     db.commit()
+    clear_smartthings_cache()
     return {"status": "success"}
 
 def _get_tv_manager(room_id: str, db: Session):
-    config = db.query(models.TVConfig).filter(models.TVConfig.room_id == room_id).first()
+    config = _find_tv_config(room_id, db)
     if not config or not config.ip_address:
         raise HTTPException(status_code=400, detail="TV not configured for this room")
     return SamsungTVManager(
@@ -135,7 +147,7 @@ async def tv_status(room_id: str, db: Session = Depends(get_db)):
 
 @router.get("/diagnose/{room_id}")
 async def tv_diagnose(room_id: str, db: Session = Depends(get_db)):
-    config = db.query(models.TVConfig).filter(models.TVConfig.room_id == room_id).first()
+    config = _find_tv_config(room_id, db)
     if not config or not config.ip_address:
         raise HTTPException(status_code=400, detail="TV not configured for this room")
 
@@ -145,4 +157,10 @@ async def tv_diagnose(room_id: str, db: Session = Depends(get_db)):
         smartthings_pat=config.smartthings_pat,
         smartthings_device_id=config.smartthings_device_id
     )
-    return await tv.diagnose_smartthings()
+    diag = await tv.diagnose_smartthings()
+    ha_entity = await tv._resolve_ha_media_player()
+    diag["home_assistant"] = {
+        "available": bool(ha_entity),
+        "entity_id": ha_entity,
+    }
+    return diag

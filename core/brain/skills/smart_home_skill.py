@@ -47,6 +47,18 @@ def _resolve_room_id(db, target_room: str | None, fallback_room_id: str | None) 
                 .filter(models.Room.room_id == target_room)
                 .first()
             )
+            if not room_row and target_room == "ROOM_BEDROOM":
+                room_row = (
+                    db.query(models.Room)
+                    .filter(models.Room.room_id == "ROOM_BEDROOM_MASTER")
+                    .first()
+                )
+            if not room_row and target_room == "ROOM_SALA":
+                room_row = (
+                    db.query(models.Room)
+                    .filter(models.Room.room_id == "ROOM_LIVING")
+                    .first()
+                )
         else:
             # Tenta match por nome (sem artigos/preposições)
             t_clean = t.replace(" do ", " ").replace(" da ", " ").replace(" de ", " ").replace(" no ", " ").replace(" na ", " ")
@@ -307,6 +319,7 @@ class SmartHomeSkill:
             sub_commands = [arguments]
 
         jobs = []
+        tv_delegations = []
         seen_jobs = set()
         any_valid_action = False
 
@@ -336,6 +349,14 @@ class SmartHomeSkill:
                 devices = _resolve_devices(db, resolved_room_id, device_type, None)
 
             if not devices:
+                # Se pediu TV e o cômodo não tem cena IR no smart_devices (ex: TV Samsung da sala
+                # em comando composto "desliga a luz da sala e a televisão"), delega para TVSkill.
+                if device_type == "tv" and action in ("turn_on", "turn_off"):
+                    tv_delegations.append({
+                        "action": "power_on" if action == "turn_on" else "power_off",
+                        "target_room": resolved_room_id,
+                    })
+                    continue
                 logger.warning(f"Nenhum dispositivo encontrado: room={resolved_room_id}, type={device_type}, name={device_name}")
                 continue
 
@@ -388,11 +409,30 @@ class SmartHomeSkill:
         if not any_valid_action:
             return {"direct_response": "Não entendi qual ação você quer executar. Pode repetir?"}
 
-        if not jobs:
+        if not jobs and not tv_delegations:
             return {
                 "direct_response": "Não encontrei nenhum dispositivo correspondente nesse cômodo.",
                 "status": "not_found",
             }
+
+        # Executa delegações para TV Samsung (ex: comando composto na sala)
+        tv_warnings = []
+        if tv_delegations:
+            from core.brain.skills.tv_skill import TVSkill
+            tv_skill = TVSkill()
+            for tv_cmd in tv_delegations:
+                try:
+                    tv_res = tv_skill.execute_tool(tv_cmd, context)
+                    if isinstance(tv_res, str) and not tv_res.lower().startswith("ok"):
+                        tv_warnings.append(tv_res)
+                except Exception as e:
+                    logger.error(f"SmartHome: erro delegando TV para TVSkill: {e}")
+                    tv_warnings.append("Não consegui acionar a TV.")
+
+        if not jobs:
+            if tv_warnings:
+                return {"direct_response": " ".join(tv_warnings), "status": "error"}
+            return {"direct_response": "Ok.", "status": "success"}
 
         logger.info(f"SmartHome: despachando {len(jobs)} job(s): "
                      f"{[j['entity_id'] for j in jobs]}")
@@ -410,11 +450,15 @@ class SmartHomeSkill:
                     "direct_response": "Consegui acionar apenas parte dos dispositivos — alguns falharam no Home Assistant.",
                     "status": "partial",
                 }
+            if tv_warnings:
+                return {"direct_response": "Ok, mas com aviso na TV: " + " ".join(tv_warnings), "status": "partial"}
             return {"direct_response": "Ok.", "status": "success"}
 
         # ── No satélite de voz, dispara em background (não bloqueia o TTS!) ──
         threading.Thread(target=_execute_ha_calls, args=(jobs,), daemon=True).start()
 
+        if tv_warnings:
+            return {"direct_response": "Ok, mas com aviso na TV: " + " ".join(tv_warnings)}
         return {"direct_response": "Ok."}
 
 

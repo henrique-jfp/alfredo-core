@@ -620,12 +620,17 @@ def _parse_smart_home(text: str) -> list[dict] | None:
     if has_switch:
         _add_cmd(device_type="switch")
         
-    # 7. TV (IR)
+    # 7. TV (IR ou combinada com outros dispositivos smart home)
     if has_tv:
         if scene_prefix in ["casal", "quarto_laura", "escritorio"]:
             _add_cmd(device_type="tv")
-        elif not commands:
-            return None  # Deixa para o TVSkill (Samsung TV) APENAS se for o único comando
+        elif commands:
+            # Comando composto ("liga a luz, ventilador e a televisão" ou "desliga a luz da sala e a TV"):
+            # inclui TV no lote — SmartHomeSkill resolve via cena IR se existir no cômodo,
+            # ou delega para TVSkill (Samsung) se for a sala!
+            _add_cmd(device_type="tv")
+        else:
+            return None  # TV isolada sem cômodo IR explícito → TVSkill resolve pelo contexto (sala ou quarto)
 
     if commands:
         return commands

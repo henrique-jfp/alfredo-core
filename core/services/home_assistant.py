@@ -35,8 +35,10 @@ class HomeAssistantManager:
         base_url: str | None = None,
         token: str | None = None,
     ):
-        self.base_url = (base_url or _HOME_ASSISTANT_URL).rstrip("/")
-        self.token = token or _HOME_ASSISTANT_TOKEN
+        env_url = os.getenv("HOME_ASSISTANT_URL", "").rstrip("/")
+        env_token = os.getenv("HOME_ASSISTANT_TOKEN", "")
+        self.base_url = (base_url or _HOME_ASSISTANT_URL or env_url).rstrip("/")
+        self.token = token or _HOME_ASSISTANT_TOKEN or env_token
         self._headers = {
             "Authorization": f"Bearer {self.token}",
             "Content-Type": "application/json",
@@ -170,6 +172,42 @@ class HomeAssistantManager:
             raise ValueError(f"activate_scene espera entity_id scene.* (recebeu '{entity_id}')")
         logger.info(f"Ativando cena {entity_id}")
         return self._call_service("scene", "turn_on", entity_id)
+
+    def media_player_mute(self, entity_id: str, is_muted: bool):
+        """Define o estado de mudo absoluto de um media_player no Home Assistant."""
+        logger.info(f"Definindo mute={is_muted} em {entity_id} via Home Assistant")
+        return self._call_service(
+            "media_player",
+            "volume_mute",
+            entity_id,
+            is_volume_muted=bool(is_muted),
+        )
+
+    def media_player_set_volume(self, entity_id: str, volume_pct: int):
+        """Define o volume absoluto (0-100) de um media_player no Home Assistant."""
+        pct = max(0, min(100, int(volume_pct)))
+        level = round(pct / 100.0, 2)
+        logger.info(f"Definindo volume={pct}% ({level}) em {entity_id} via Home Assistant")
+        return self._call_service(
+            "media_player",
+            "volume_set",
+            entity_id,
+            volume_level=level,
+        )
+
+    def media_player_select_source(self, entity_id: str, source: str):
+        """Seleciona uma fonte/app em um media_player no Home Assistant."""
+        logger.info(f"Selecionando source='{source}' em {entity_id} via Home Assistant")
+        return self._call_service(
+            "media_player",
+            "select_source",
+            entity_id,
+            source=source,
+        )
+
+    def is_configured(self) -> bool:
+        """Retorna True se URL e token do Home Assistant estão configurados."""
+        return bool(self.base_url and self.token)
 
     def list_states(self) -> list[dict]:
         """Retorna todos os estados do Home Assistant (GET /api/states)."""

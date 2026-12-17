@@ -300,10 +300,14 @@ class AgentRouter:
                     },
                     {
                         "name": "manage_tv",
-                        "description": "OBRIGATÓRIO: Acione esta ferramenta SEMPRE que o usuário pedir para ligar, desligar, alterar volume, mutar ou abrir aplicativos na televisão/TV. Permite executar MÚLTIPLAS ações em sequência (ex: ligar a tv e depois abrir netflix).",
+                        "description": "OBRIGATÓRIO: Acione esta ferramenta SEMPRE que o usuário pedir para ligar, desligar, alterar volume, mutar ou abrir aplicativos na televisão/TV (da sala ou do quarto). Permite executar MÚLTIPLAS ações em sequência (ex: ligar a tv e depois abrir netflix).",
                         "parameters": {
                             "type": "object",
                             "properties": {
+                                "target_room": {
+                                    "type": "string",
+                                    "description": "Cômodo da TV (opcional). Ex: 'sala', 'quarto', 'quarto do casal'. Se omitido, usa o cômodo atual."
+                                },
                                 "actions": {
                                     "type": "array",
                                     "description": "Lista de ações sequenciais a executar na TV.",
@@ -316,7 +320,8 @@ class AgentRouter:
                                                 "enum": ["power_on", "power_off", "mute", "unmute", "volume_up", "volume_down", "set_volume", "open_app"]
                                             },
                                             "app_name": {"type": "string", "description": "Nome do app (ex: netflix, youtube)"},
-                                            "volume": {"type": "integer", "description": "Volume (apenas set_volume)"}
+                                            "volume": {"type": "integer", "description": "Volume (apenas set_volume)"},
+                                            "target_room": {"type": "string", "description": "Cômodo alvo opcional (ex: 'sala', 'quarto')."}
                                         },
                                         "required": ["action"]
                                     }
@@ -475,8 +480,8 @@ class AgentRouter:
                                 },
                                 "device_type": {
                                     "type": "string",
-                                    "description": "Tipo de dispositivo (opcional). Use 'light' para luzes, 'fan' para ventiladores, 'switch' para tomadas. Se omitido, opera em TODOS os dispositivos do cômodo.",
-                                    "enum": ["light", "fan", "switch"]
+                                    "description": "Tipo de dispositivo (opcional). Use 'light' para luzes, 'fan' para ventiladores, 'switch' para tomadas, 'tv' para TV via infravermelho (ex: quarto). Se omitido, opera em TODOS os dispositivos do cômodo.",
+                                    "enum": ["light", "fan", "switch", "tv"]
                                 },
                                 "device_name": {
                                     "type": "string",
@@ -1514,18 +1519,28 @@ class AgentRouter:
                         yield remainder.strip() + " "
                     
                     # Chama a tool async pra executar a ação por trás dos panos (TV, música)
+                    # Usa uma sessão própria do banco para evitar race condition quando
+                    # o endpoint de streaming fecha context["db"] no finally após o TTS.
                     skill = self.skills.get(tool_name)
                     if skill:
                         if not hasattr(self, '_bg_tasks'):
                             self._bg_tasks = set()
-                        if hasattr(skill, "execute_tool"):
-                            task = asyncio.create_task(
-                                asyncio.to_thread(skill.execute_tool, tool_args, context)
-                            )
-                        else:
-                            task = asyncio.create_task(
-                                asyncio.to_thread(skill.execute, text, context)
-                            )
+
+                        def _run_bg_skill(s=skill, args=dict(tool_args), ctx=dict(context), txt=text):
+                            from core.brain.memory.database import SessionLocal
+                            bg_db = SessionLocal()
+                            try:
+                                ctx["db"] = bg_db
+                                if hasattr(s, "execute_tool"):
+                                    args["_text"] = txt
+                                    return s.execute_tool(args, ctx)
+                                return s.execute(txt, ctx)
+                            except Exception as bg_err:
+                                logger.error(f"Erro em background na skill {tool_name}: {bg_err}")
+                            finally:
+                                bg_db.close()
+
+                        task = asyncio.create_task(asyncio.to_thread(_run_bg_skill))
                         self._bg_tasks.add(task)
                         task.add_done_callback(self._bg_tasks.discard)
                     return

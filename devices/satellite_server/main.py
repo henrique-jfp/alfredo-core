@@ -450,6 +450,13 @@ def _handle_tv(text: str) -> bool:
     
     if not _has_any(text, WORD_TV) and not _has_any(text, direct_commands):
         return False
+
+    # Não sequestrar comandos de TV de outros cômodos (ex: TV do quarto no Hub IR/RF).
+    # Deixa o servidor rotear para SmartHomeSkill (scene.ligar_desligar_tv_quarto_casal).
+    other_room_words = {"quarto", "casal", "laura", "escritorio", "cozinha", "varanda"}
+    if _has_any(text, other_room_words):
+        log.info("⏭️ [OFFLINE] TV de outro cômodo detectada em '%s' — delegando ao servidor", text)
+        return False
         
     if _has_any(text, ACTION_SYNONYMS_MUTE):
         log.info("⚡ [OFFLINE] Mutando TV")

@@ -276,7 +276,76 @@ def _send_channel_digits(tv: SamsungTVManager, channel: Any) -> None:
     _run_async(tv.send_key("KEY_ENTER"))
 
 
+def _resolve_canonical_room_id(target_room: Optional[str], fallback_room_id: Optional[str]) -> Optional[str]:
+    """Mapeia o cômodo falado (ou do contexto) para um room_id canônico ROOM_*."""
+    if target_room:
+        t = target_room.strip()
+        tl = t.lower()
+        if tl.startswith("room_"):
+            return t
+        if "laura" in tl:
+            return "ROOM_BEDROOM_LAURA"
+        if "quarto" in tl or "casal" in tl:
+            return "ROOM_BEDROOM_MASTER"
+        if "sala de jantar" in tl or "sala jantar" in tl:
+            return "ROOM_DINING"
+        if "sala" in tl:
+            return "ROOM_LIVING"
+        if "escritorio" in tl or "escritório" in tl:
+            return "ROOM_OFFICE"
+    return fallback_room_id
+
+
+def _find_tv_config_ordered(db, room_candidates: list[str]):
+    """Busca TVConfig respeitando a ordem de prioridade dos room_ids candidatos."""
+    from core.brain.memory import models
+    for candidate in room_candidates:
+        cfg = db.query(models.TVConfig).filter(
+            models.TVConfig.room_id == candidate,
+            models.TVConfig.ip_address != None,
+        ).first()
+        if cfg:
+            return cfg
+    return None
+
+
 class TVSkill:
+    def _delegate_ir_tv(self, actions: list[dict], target_room_id: str, context: Dict[str, Any]) -> str:
+        """Delega comandos de TV controlada via Hub IR/RF (Home Assistant) para SmartHomeSkill."""
+        from core.brain.skills.smart_home_skill import SmartHomeSkill
+
+        sh_actions = []
+        unsupported = []
+        for op in actions:
+            act = op.get("action")
+            if act == "power_on":
+                sh_actions.append({
+                    "action": "turn_on",
+                    "device_type": "tv",
+                    "target_room": target_room_id,
+                })
+            elif act == "power_off":
+                sh_actions.append({
+                    "action": "turn_off",
+                    "device_type": "tv",
+                    "target_room": target_room_id,
+                })
+            else:
+                unsupported.append(act or "desconhecida")
+
+        if not sh_actions:
+            return "A TV desse cômodo é controlada por infravermelho e só suporta ligar ou desligar."
+
+        payload = sh_actions[0] if len(sh_actions) == 1 else {"actions": sh_actions}
+        res = SmartHomeSkill().execute_tool(payload, context)
+        if isinstance(res, dict):
+            msg = res.get("direct_response", "Ok.")
+        else:
+            msg = str(res)
+        if unsupported:
+            return f"{msg} (ações não suportadas via IR: {', '.join(unsupported)})."
+        return msg
+
     def execute_tool(self, arguments: Dict[str, Any], context: Dict[str, Any]) -> str:
         # Suporta tanto o novo schema (actions) quanto o antigo (action único)
         actions = arguments.get("actions", [])
@@ -296,39 +365,43 @@ class TVSkill:
             return "Erro: banco de dados não disponível."
 
         from core.brain.memory import models
-        from sqlalchemy import or_
 
+        canonical_room_id = _resolve_canonical_room_id(target_room, room_id)
         config = None
 
-        # Se o usuário especificou um cômodo, procura por ele na descrição ou id
+        # Se o usuário especificou um cômodo, procura em ordem determinística (ROOM_LIVING primeiro!)
         if target_room:
-            t_room = target_room.lower()
-            if "sala" in t_room:
-                config = db.query(models.TVConfig).filter(
-                    or_(
-                        models.TVConfig.room_id == "ROOM_LIVING",
-                        models.TVConfig.room_id == "ROOM_SALA",
-                        models.TVConfig.room_id == "sala",
-                    )
-                ).first()
-            elif "quarto" in t_room:
-                config = db.query(models.TVConfig).filter(
-                    or_(
-                        models.TVConfig.room_id == "ROOM_BEDROOM_MASTER",
-                        models.TVConfig.room_id == "ROOM_BEDROOM",
-                        models.TVConfig.room_id == "quarto",
-                    )
-                ).first()
+            t_room = target_room.lower().strip()
+            if "sala" in t_room and "jantar" not in t_room:
+                config = _find_tv_config_ordered(db, ["ROOM_LIVING", "ROOM_SALA", "sala"])
+            elif "laura" in t_room:
+                config = _find_tv_config_ordered(db, ["ROOM_BEDROOM_LAURA", "quarto_laura"])
+            elif "quarto" in t_room or "casal" in t_room:
+                config = _find_tv_config_ordered(db, ["ROOM_BEDROOM_MASTER", "ROOM_BEDROOM", "quarto"])
             elif "escritorio" in t_room or "escritório" in t_room:
-                config = db.query(models.TVConfig).filter(or_(models.TVConfig.room_id == "ROOM_OFFICE", models.TVConfig.room_id == "escritorio")).first()
+                config = _find_tv_config_ordered(db, ["ROOM_OFFICE", "escritorio"])
             else:
-                config = db.query(models.TVConfig).filter(models.TVConfig.room_id.ilike(f"%{t_room}%")).first()
+                config = db.query(models.TVConfig).filter(
+                    models.TVConfig.room_id.ilike(f"%{t_room}%"),
+                    models.TVConfig.ip_address != None,
+                ).first()
 
-        # Se não especificou ou não achou com o nome, tenta o cômodo atual do satélite
-        if not config and room_id:
-            config = db.query(models.TVConfig).filter(models.TVConfig.room_id == room_id).first()
+        # Se não especificou cômodo, tenta primeiro o cômodo atual do contexto
+        if not config and not target_room and room_id:
+            config = _find_tv_config_ordered(db, [room_id])
 
-        # Fallback: Se não achou de nenhum jeito, pega a primeira TV que existir configurada
+        # Se o cômodo alvo não tem TV Samsung configurada, mas tem uma TV IR/RF em smart_devices,
+        # delega automaticamente para o SmartHomeSkill (ex: TV do quarto do casal)
+        if not config and canonical_room_id:
+            ir_tv = db.query(models.SmartDevice).filter(
+                models.SmartDevice.room_id == canonical_room_id,
+                models.SmartDevice.device_type == "tv",
+                models.SmartDevice.is_active == True,
+            ).first()
+            if ir_tv:
+                return self._delegate_ir_tv(actions, canonical_room_id, context)
+
+        # Fallback: Se não achou de nenhum jeito, pega a primeira TV Samsung configurada
         # Mas APENAS se o usuário não pediu um cômodo específico
         if not config and not target_room:
             config = db.query(models.TVConfig).filter(models.TVConfig.ip_address != None).first()
@@ -346,12 +419,13 @@ class TVSkill:
 
         # 1. Faz a checagem de status UMA ÚNICA VEZ antes do lote de ações
         tv_info = _run_async(tv.get_status())
-        power_state = tv_info.get("device", {}).get("PowerState", "unknown")
+        power_state = str(tv_info.get("device", {}).get("PowerState", "unknown")).lower()
+        ha_state = str(tv_info.get("ha_state", "")).lower()
 
-        is_on = power_state == "on"
+        is_on = (ha_state not in ("", "off", "unavailable", "unknown")) if ha_state else (power_state == "on")
         is_offline = tv_info.get("status") == "offline"
 
-        # avisos não-fatais (ex: canal não mapeado) — reportados no final,
+        # avisos não-fatais (ex: canal não mapeado, falha de power_on) — reportados no final,
         # sem interromper as outras ações do lote
         warnings = []
 
@@ -362,27 +436,38 @@ class TVSkill:
             volume = op.get("volume")
 
             if action == "power_on":
-                if not is_on:
-                    powered_on_absolute = _run_async(tv.power_on())
-                    if not powered_on_absolute and not is_offline:
-                        _run_async(tv.send_key("KEY_POWER"))
+                # Sempre tenta power_on absoluto (SmartThings -> Home Assistant -> WOL),
+                # mesmo que a porta 8001 da TV reporte PowerState='on' em standby.
+                powered_on = _run_async(tv.power_on())
+                if not powered_on:
+                    if not is_offline and not is_on:
+                        res_key = _run_async(tv.send_key("KEY_POWER"))
+                        powered_on = res_key is not tv._LOCAL_FAIL
 
-                    is_on = True  # Assume que ligou com sucesso
+                if not powered_on:
+                    warnings.append("Não consegui ligar a TV (SmartThings, Home Assistant e WOL falharam).")
+                else:
+                    is_on = True
 
                     # Se há mais comandos na fila (ex: abrir app) e a TV estava desligada,
                     # aguarda o Tizen iniciar a rede WebSocket
-                    if idx < len(actions) - 1:
+                    if idx < len(actions) - 1 and is_offline:
                         # Em TVs Samsung, a rede pode demorar até 25s após ligar.
                         for _ in range(25):
                             time.sleep(1)
-                            # Tenta checar se já está online
                             check = _run_async(tv.get_status())
                             if check.get("status") != "offline":
                                 time.sleep(3)  # Dá mais 3s pra estabilizar APIs
                                 break
 
             elif action == "power_off":
-                if not is_offline and power_state != "standby":
+                if ha_state == "off":
+                    is_on = False
+                elif not is_offline or ha_state:
+                    _run_async(tv.power_off())
+                    is_on = False
+                else:
+                    # Mesmo se a porta 8001 estiver offline, SmartThings/HA ainda podem desligar
                     _run_async(tv.power_off())
                     is_on = False
 

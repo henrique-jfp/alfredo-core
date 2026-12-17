@@ -114,44 +114,55 @@ def _http_post(path: str, params: dict | None = None, json_body: dict | None = N
 # ── Handlers ────────────────────────────────────────────────────────────
 
 def _handle_tv(text: str) -> bool:
-    """Liga/desliga/muta/desmuta a TV via API do servidor."""
+    """Liga/desliga/muta/desmuta a TV da sala (Samsung) via API do servidor.
+    Comandos para TVs de outros cômodos (ex: quarto via Hub IR/RF) são delegados ao servidor."""
     if not _has_any(text, WORD_TV):
         return False
 
-    room = _extract_room(text) or "sala"  # fallback: sala (a TV principal)
+    room = _extract_room(text)
+    # Se não citou cômodo e este satélite está no quarto, ou se citou quarto/escritório,
+    # delega ao servidor para acionar via Home Assistant / Hub IR/RF (não pela API Samsung).
+    if room and room not in ("sala", "sala de estar"):
+        return False
+    if not room:
+        from .config import config
+        if getattr(config, "ROOM_ID", "") not in ("", "ROOM_LIVING", "ROOM_SALA", "sala"):
+            return False
+
+    api_room = "ROOM_LIVING"
 
     if _has_any(text, ACTION_MUTE):
-        logger.info("⚡ [OFFLINE] Mutando TV (%s)", room)
+        logger.info("⚡ [OFFLINE] Mutando TV (%s)", api_room)
         threading.Thread(
             target=_http_post,
-            args=(f"/api/tv/control/{room}/mute", {"state": "true"}),
+            args=(f"/api/tv/control/{api_room}/mute", {"state": "true"}),
             daemon=True,
         ).start()
         return True
 
     if _has_any(text, ACTION_UNMUTE):
-        logger.info("⚡ [OFFLINE] Desmutando TV (%s)", room)
+        logger.info("⚡ [OFFLINE] Desmutando TV (%s)", api_room)
         threading.Thread(
             target=_http_post,
-            args=(f"/api/tv/control/{room}/mute", {"state": "false"}),
+            args=(f"/api/tv/control/{api_room}/mute", {"state": "false"}),
             daemon=True,
         ).start()
         return True
 
     if _has_any(text, ACTION_ON):
-        logger.info("⚡ [OFFLINE] Ligando TV (%s)", room)
+        logger.info("⚡ [OFFLINE] Ligando TV (%s)", api_room)
         threading.Thread(
             target=_http_post,
-            args=(f"/api/tv/control/{room}/power", {"state": "on"}),
+            args=(f"/api/tv/control/{api_room}/power", {"state": "on"}),
             daemon=True,
         ).start()
         return True
 
     if _has_any(text, ACTION_OFF):
-        logger.info("⚡ [OFFLINE] Desligando TV (%s)", room)
+        logger.info("⚡ [OFFLINE] Desligando TV (%s)", api_room)
         threading.Thread(
             target=_http_post,
-            args=(f"/api/tv/control/{room}/power", {"state": "off"}),
+            args=(f"/api/tv/control/{api_room}/power", {"state": "off"}),
             daemon=True,
         ).start()
         return True
