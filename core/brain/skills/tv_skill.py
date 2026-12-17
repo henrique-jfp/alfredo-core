@@ -461,15 +461,14 @@ class TVSkill:
                                 break
 
             elif action == "power_off":
-                if ha_state == "off":
-                    is_on = False
-                elif not is_offline or ha_state:
-                    _run_async(tv.power_off())
+                if ha_state == "off" or power_state in ("standby", "off"):
                     is_on = False
                 else:
-                    # Mesmo se a porta 8001 estiver offline, SmartThings/HA ainda podem desligar
-                    _run_async(tv.power_off())
-                    is_on = False
+                    powered_off = _run_async(tv.power_off())
+                    if powered_off:
+                        is_on = False
+                    else:
+                        warnings.append("Não consegui desligar a TV.")
 
             elif action == "mute":
                 _run_async(tv.set_mute(True))

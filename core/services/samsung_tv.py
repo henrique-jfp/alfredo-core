@@ -94,11 +94,11 @@ class SamsungTVManager:
     async def _resolve_ha_media_player(self) -> Optional[str]:
         """Resolve a entidade media_player.* da TV Samsung no Home Assistant.
 
-        Ordem de prioridade:
-          1. self.ha_entity_id (explícito)
-          2. Variável de ambiente HOME_ASSISTANT_TV_ENTITY
-          3. Auto-descoberta em /api/states (com cache de 5 min), priorizando
-             entidades Samsung/Crystal/TV ou a única entidade media_player.* disponível.
+        IMPORTANTE: usa APENAS entidade explicitamente configurada (self.ha_entity_id
+        ou variável de ambiente HOME_ASSISTANT_TV_ENTITY). Nunca faz auto-descoberta
+        genérica de media_player.*, pois TVs Samsung expõem uma entidade Google Cast
+        (pychromecast:8009) cujo turn_on abre o app 'Home Assistant Cast' na tela
+        e cujo turn_off não desliga a TV.
         """
         if self.ha_entity_id:
             return self.ha_entity_id
@@ -107,41 +107,7 @@ class SamsungTVManager:
         if env_entity:
             return env_entity
 
-        ha = self._get_ha_manager()
-        if not ha:
-            return None
-
-        now = _time.monotonic()
-        if _HA_TV_CACHE["ts"] and (now - _HA_TV_CACHE["ts"]) < _HA_TV_CACHE_TTL:
-            return _HA_TV_CACHE["entity_id"]
-
-        try:
-            states = await asyncio.to_thread(ha.list_states)
-        except Exception as e:
-            logger.debug(f"Home Assistant indisponível ao buscar media_player da TV: {e}")
-            return None
-
-        media_players = [
-            s for s in (states or [])
-            if isinstance(s, dict) and str(s.get("entity_id", "")).startswith("media_player.")
-        ]
-
-        chosen = None
-        for s in media_players:
-            eid = s.get("entity_id", "").lower()
-            fname = str((s.get("attributes") or {}).get("friendly_name", "")).lower()
-            if any(k in eid or k in fname for k in ("samsung", "crystal", "uhd", "qled", "tv")):
-                chosen = s.get("entity_id")
-                break
-
-        if not chosen and len(media_players) == 1:
-            chosen = media_players[0].get("entity_id")
-
-        _HA_TV_CACHE["entity_id"] = chosen
-        _HA_TV_CACHE["ts"] = now
-        if chosen:
-            logger.info(f"TV Samsung vinculada à entidade Home Assistant: {chosen}")
-        return chosen
+        return None
 
     async def _ha_call(self, method_name: str, *args, **kwargs) -> bool:
         """Executa uma operação na entidade media_player.* da TV via Home Assistant."""
@@ -160,12 +126,16 @@ class SamsungTVManager:
             return False
 
     async def power_on(self):
-        """Tenta ligar a TV via SmartThings (Nível 1), Home Assistant (Nível 2) ou Wake-on-LAN (Nível 3).
+        """Liga a TV usando a melhor estratégia disponível sem risco de abrir Cast:
         
-        Retorna True se um comando ABSOLUTO de ligar foi confirmado (SmartThings
-        ou Home Assistant). Quando apenas WOL é enviado (best-effort UDP sem
-        confirmação), retorna False se a TV ainda responder na rede em standby,
-        permitindo fallback seguro quando apropriado; caso contrário retorna True.
+        1. SmartThings (comando absoluto switch.on) — se PAT válido.
+        2. Home Assistant (media_player.turn_on) — apenas se HOME_ASSISTANT_TV_ENTITY explícito.
+        3. Rede local (porta 8001/8002 + WOL):
+           - Se a TV responde na porta 8001 com PowerState == 'standby', envia KEY_POWER
+             via WebSocket 8002 (liga direto a TV sem depender de WOL nem SmartThings).
+           - Se PowerState == 'on', já está ligada (não envia toggle para não desligar!).
+           - Se estiver offline (deep sleep), envia magic packet WOL; se a rede acordar
+             em standby logo em seguida, envia KEY_POWER também.
         """
         if await self._ensure_smartthings():
             try:
@@ -184,6 +154,19 @@ class SamsungTVManager:
             logger.info("Sinal Power On enviado via Home Assistant (media_player.turn_on).")
             return True
 
+        # Estratégia local inteligente (porta 8001 + WebSocket 8002 + WOL)
+        local_info = await self._run_local_command(self.tv.rest_device_info)
+        if isinstance(local_info, dict) and local_info is not self._LOCAL_FAIL:
+            pstate = str(local_info.get("device", {}).get("PowerState", "")).lower()
+            if pstate == "on":
+                logger.info(f"TV {self.ip} já está ligada (PowerState=on); ignorando KEY_POWER.")
+                return True
+            if pstate in ("standby", "off", ""):
+                logger.info(f"TV {self.ip} em PowerState='{pstate or 'unknown'}' — enviando KEY_POWER via WebSocket 8002.")
+                res = await self._run_local_command(self.tv.send_key, "KEY_POWER")
+                if res is not self._LOCAL_FAIL:
+                    return True
+
         if self.mac:
             broadcast = _broadcast_for_ip(self.ip)
             send_magic_packet(self.mac, ip_address=broadcast)
@@ -193,6 +176,14 @@ class SamsungTVManager:
                 except Exception:
                     pass
             logger.info(f"Magic packet (WOL) enviado para ligar a TV (broadcast {broadcast}).")
+            # Aguarda brevemente: se a TV acordou apenas a rede em standby, manda KEY_POWER
+            await asyncio.sleep(2.0)
+            after_wol = await self._run_local_command(self.tv.rest_device_info)
+            if isinstance(after_wol, dict) and after_wol is not self._LOCAL_FAIL:
+                pstate_after = str(after_wol.get("device", {}).get("PowerState", "")).lower()
+                if pstate_after in ("standby", "off"):
+                    logger.info(f"TV {self.ip} acordou em '{pstate_after}' após WOL — enviando KEY_POWER.")
+                    await self._run_local_command(self.tv.send_key, "KEY_POWER")
             return True
 
         return False
@@ -346,8 +337,16 @@ class SamsungTVManager:
             logger.info("Sinal Power Off enviado via Home Assistant (media_player.turn_off).")
             return True
 
+        local_info = await self._run_local_command(self.tv.rest_device_info)
+        if isinstance(local_info, dict) and local_info is not self._LOCAL_FAIL:
+            pstate = str(local_info.get("device", {}).get("PowerState", "")).lower()
+            if pstate in ("standby", "off"):
+                logger.info(f"TV {self.ip} já está em PowerState='{pstate}'; ignorando KEY_POWER para não religar.")
+                return True
+
         logger.info("Enviando KEY_POWER para desligar a TV via rede local.")
-        return await self._run_local_command(self.tv.send_key, "KEY_POWER")
+        res = await self._run_local_command(self.tv.send_key, "KEY_POWER")
+        return res is not self._LOCAL_FAIL
 
     # Sentinel: retornado por _run_local_command quando a conexão falha
     _LOCAL_FAIL = object()

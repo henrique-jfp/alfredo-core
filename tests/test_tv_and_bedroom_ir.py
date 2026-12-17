@@ -68,7 +68,9 @@ class TestSamsungTVHomeAssistantFallback(unittest.IsolatedAsyncioTestCase):
 
     @patch("core.services.samsung_tv.requests.get")
     @patch("core.services.home_assistant.HomeAssistantManager")
-    async def test_power_on_uses_ha_when_smartthings_401(self, mock_ha_cls, mock_get):
+    async def test_never_auto_selects_google_cast_entity(self, mock_ha_cls, mock_get):
+        """Nunca deve auto-descobrir media_player.50_crystal_uhd (Google Cast),
+        pois turn_on nele abre o app Home Assistant Cast na TV."""
         mock_get.return_value = MagicMock(status_code=401)
         ha_inst = MagicMock()
         ha_inst.is_configured.return_value = True
@@ -77,47 +79,62 @@ class TestSamsungTVHomeAssistantFallback(unittest.IsolatedAsyncioTestCase):
         ]
         mock_ha_cls.return_value = ha_inst
 
-        tv = SamsungTVManager(
-            ip="192.168.0.2",
-            mac="cc:20:ac:a0:74:b2",
-            smartthings_pat="expired-pat",
-            smartthings_device_id="dev-123",
-        )
-        ok = await tv.power_on()
-        self.assertTrue(ok)
-        ha_inst.turn_on.assert_called_once_with("media_player.50_crystal_uhd")
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("HOME_ASSISTANT_TV_ENTITY", None)
+            tv = SamsungTVManager(
+                ip="192.168.0.2",
+                mac="cc:20:ac:a0:74:b2",
+                smartthings_pat="expired-pat",
+                smartthings_device_id="dev-123",
+            )
+            with patch.object(tv, "_run_local_command", side_effect=[{"device": {"PowerState": "standby"}}, True]) as mock_local:
+                ok = await tv.power_on()
+            self.assertTrue(ok)
+            ha_inst.turn_on.assert_not_called()
+            # Deve usar KEY_POWER local via WebSocket 8002 quando PowerState == 'standby'
+            self.assertEqual(mock_local.call_args_list[1][0][1], "KEY_POWER")
 
     @patch("core.services.samsung_tv.requests.get")
     @patch("core.services.home_assistant.HomeAssistantManager")
-    async def test_auto_mute_uses_ha_absolute_when_smartthings_401(self, mock_ha_cls, mock_get):
+    async def test_power_on_uses_explicit_ha_entity_when_configured(self, mock_ha_cls, mock_get):
         mock_get.return_value = MagicMock(status_code=401)
         ha_inst = MagicMock()
         ha_inst.is_configured.return_value = True
-        ha_inst.list_states.return_value = [
-            {"entity_id": "media_player.50_crystal_uhd", "state": "on", "attributes": {"friendly_name": '50" Crystal UHD'}}
-        ]
         mock_ha_cls.return_value = ha_inst
 
+        with patch.dict(os.environ, {"HOME_ASSISTANT_TV_ENTITY": "media_player.samsung_tv_sala"}):
+            tv = SamsungTVManager(
+                ip="192.168.0.2",
+                mac="cc:20:ac:a0:74:b2",
+                smartthings_pat="expired-pat",
+                smartthings_device_id="dev-123",
+            )
+            ok = await tv.power_on()
+        self.assertTrue(ok)
+        ha_inst.turn_on.assert_called_once_with("media_player.samsung_tv_sala")
+
+    @patch("core.services.samsung_tv.requests.get")
+    async def test_power_off_skips_toggle_when_already_standby(self, mock_get):
+        mock_get.return_value = MagicMock(status_code=401)
         tv = SamsungTVManager(
             ip="192.168.0.2",
             smartthings_pat="expired-pat",
             smartthings_device_id="dev-123",
         )
-        ok = await tv.set_mute(True, allow_toggle_fallback=False)
+        with patch.object(tv, "_run_local_command", return_value={"device": {"PowerState": "standby"}}) as mock_local:
+            ok = await tv.power_off()
         self.assertTrue(ok)
-        ha_inst.media_player_mute.assert_called_once_with("media_player.50_crystal_uhd", True)
+        # Apenas 1 chamada (rest_device_info); não deve enviar KEY_POWER
+        self.assertEqual(mock_local.call_count, 1)
 
     @patch("core.services.home_assistant.HomeAssistantManager")
-    async def test_get_status_overrides_false_powerstate_on_when_ha_says_off(self, mock_ha_cls):
+    async def test_get_status_overrides_powerstate_when_explicit_ha_says_off(self, mock_ha_cls):
         ha_inst = MagicMock()
         ha_inst.is_configured.return_value = True
-        ha_inst.list_states.return_value = [
-            {"entity_id": "media_player.50_crystal_uhd", "state": "off", "attributes": {"friendly_name": '50" Crystal UHD'}}
-        ]
-        ha_inst.get_state.return_value = {"entity_id": "media_player.50_crystal_uhd", "state": "off"}
+        ha_inst.get_state.return_value = {"entity_id": "media_player.samsung_tv_sala", "state": "off"}
         mock_ha_cls.return_value = ha_inst
 
-        tv = SamsungTVManager(ip="192.168.0.2")
+        tv = SamsungTVManager(ip="192.168.0.2", ha_entity_id="media_player.samsung_tv_sala")
         with patch.object(tv, "_run_local_command", return_value={"device": {"PowerState": "on"}}):
             status = await tv.get_status()
         self.assertEqual(status["ha_state"], "off")

@@ -466,14 +466,11 @@ def _handle_tv(text: str) -> bool:
         log.info("⚡ [OFFLINE] Desmutando TV")
         threading.Thread(target=_tv_control, args=("mute", {"state": "false"}), daemon=True).start()
         return True
-    if _has_any(text, ACTION_SYNONYMS_ON):
-        log.info("⚡ [OFFLINE] Ligando TV")
-        threading.Thread(target=_tv_control, args=("power", {"state": "on"}), daemon=True).start()
-        return True
-    if _has_any(text, ACTION_SYNONYMS_OFF):
-        log.info("⚡ [OFFLINE] Desligando TV (comando absoluto, sem toggle)")
-        threading.Thread(target=_tv_control, args=("power", {"state": "off"}), daemon=True).start()
-        return True
+    # NOTA: power_on / power_off NÃO são executados no handler offline do Vosk,
+    # porque parciais do Vosk pequeno frequentemente transcrevem "desligar a tv"
+    # como "de ligar a tv" / "fim de ligar a tv", invertendo o comando antes de
+    # o usuário terminar de falar. Delegar para o Groq Whisper + FastSemanticRouter
+    # leva ~500ms e evita liga/desliga invertido.
 
     # ---- Botões de Controle Remoto ----
     if _has_any(text, {"netflix"}):
@@ -1453,6 +1450,10 @@ def _finish_recording(cancel: bool = False) -> None:
 
     if cancel:
         log.info("🛑 Gravação cancelada (comando offline executado).")
+        # Restaura o mute da TV caso tenha sido mutada na wake word,
+        # para não deixar a TV presa no mudo após comandos offline.
+        if s.tv_was_muted:
+            threading.Thread(target=_post_playback_cleanup, daemon=True).start()
         return
 
     live_seconds = s.live_recording_bytes / (CFG.rate * 2)
