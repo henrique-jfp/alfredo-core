@@ -443,13 +443,18 @@ class TestTVAndBedroomRouting(unittest.TestCase):
 
         # Verifica a sequência interna validada na Samsung UN50U8600FGXZD:
         # KEY_HOME -> KEY_CH_LIST -> KEY_RETURN -> play_media(channel='4')
+        import asyncio
+
         ha = MagicMock()
         ha.is_configured.return_value = True
         ha.send_remote_command.return_value = True
         ha.media_player_play_channel.return_value = True
 
+        async def fake_sleep(_):
+            return None
+
         with patch("core.services.samsung_tv.SamsungTVWS"), \
-             patch("core.services.samsung_tv.asyncio.sleep", return_value=None):
+             patch("core.services.samsung_tv.asyncio.sleep", side_effect=fake_sleep):
             mgr = SamsungTVManager(
                 ip="192.168.0.2",
                 ha_entity_id="media_player.50_crystal_uhd_un50u8600fgxzd",
