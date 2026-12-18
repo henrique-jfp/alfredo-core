@@ -405,9 +405,10 @@ class TestTVAndBedroomRouting(unittest.TestCase):
             inst.open_app.assert_called_once()
             self.assertGreaterEqual(mock_sleep.call_count, 2)
 
-    def test_abre_a_globo_switches_to_antenna_key_tv(self):
-        """'abre a globo' e 'coloca a televisão na globo' devem enviar KEY_TV (antena)
-        sem exigir a palavra 'canal' e sem confundir com 'globoplay'."""
+    @patch("core.brain.skills.tv_skill.time.sleep")
+    def test_abre_a_globo_switches_to_antenna_key_tv(self, _mock_sleep):
+        """'abre a globo' e 'coloca a televisão na globo' devem enviar a macro de antena
+        (KEY_EXIT -> KEY_DTV -> KEY_TV -> KEY_CHUP) sem exigir a palavra 'canal'."""
         self.db.add(models.TVConfig(room_id="ROOM_LIVING", ip_address="192.168.0.2"))
         self.db.commit()
 
@@ -437,7 +438,8 @@ class TestTVAndBedroomRouting(unittest.TestCase):
                     {"db": self.db, "room_id": "ROOM_BEDROOM_MASTER", "source": "whatsapp"},
                 )
                 self.assertEqual(res, "Ok!")
-                inst.send_key.assert_called_once_with("KEY_TV")
+                sent_keys = [c[0][0] for c in inst.send_key.call_args_list]
+                self.assertEqual(sent_keys, ["KEY_EXIT", "KEY_DTV", "KEY_TV", "KEY_CHUP"])
 
         # 'abre o globoplay' / 'abre o globo play' NÃO deve virar antena Globo
         for app_phrase in ("abre o globoplay", "abre o globo play"):

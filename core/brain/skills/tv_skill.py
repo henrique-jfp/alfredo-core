@@ -281,6 +281,15 @@ def _send_channel_digits(tv: SamsungTVManager, channel: Any) -> None:
     _run_async(tv.send_key("KEY_ENTER"))
 
 
+def _switch_to_antenna(tv: SamsungTVManager) -> None:
+    """Sai de qualquer app aberto (Netflix/Prime/etc) e força o sintonizador de TV aberta/antena.
+    Em TVs Samsung Tizen 2024/2025, KEY_TV sozinho costuma ser ignorado dentro de apps;
+    a macro KEY_EXIT -> KEY_DTV -> KEY_TV -> KEY_CHUP força o retorno à antena."""
+    for key in ("KEY_EXIT", "KEY_DTV", "KEY_TV", "KEY_CHUP"):
+        _run_async(tv.send_key(key))
+        time.sleep(0.8)
+
+
 def _resolve_canonical_room_id(target_room: Optional[str], fallback_room_id: Optional[str]) -> Optional[str]:
     """Mapeia o cômodo falado (ou do contexto) para um room_id canônico ROOM_*."""
     if target_room:
@@ -527,17 +536,15 @@ class TVSkill:
             elif action == "channel_name":
                 # canal do sintonizador nativo (antena), pedido por nome
                 # ("abre a globo", "coloca na globo", "coloca no canal da globo").
-                # Primeiro envia KEY_TV para sair de qualquer app (Netflix/Prime/etc)
-                # e mudar para a entrada da antena.
                 channel_name = (op.get("channel_name") or "").strip().lower()
                 if channel_name == "globo":
-                    # Na casa do usuário, mudar para antena (KEY_TV) já cai direto na Globo.
-                    _run_async(tv.send_key("KEY_TV"))
+                    # Na casa do usuário, mudar para antena já cai direto na Globo.
+                    _switch_to_antenna(tv)
                 else:
                     channel = ANTENNA_CHANNEL_MAP.get(channel_name) if channel_name else None
                     if channel:
-                        _run_async(tv.send_key("KEY_TV"))
-                        time.sleep(1.5)
+                        _switch_to_antenna(tv)
+                        time.sleep(0.8)
                         _send_channel_digits(tv, channel)
                     else:
                         warnings.append(
@@ -569,17 +576,20 @@ class TVSkill:
                     _send_channel_digits(tv, channel)
 
             elif action == "select_source":
-                source = (op.get("source") or "").replace(" ", "")
-                key = SOURCE_KEY_MAP.get(source)
-                if key:
-                    _run_async(tv.send_key(key))
+                source = (op.get("source") or "").replace(" ", "").lower()
+                if source in ("antena", "tvaberta"):
+                    _switch_to_antenna(tv)
                 else:
-                    # sem tecla direta mapeada pra essa fonte: abre o menu
-                    # de fontes e deixa a seleção final por conta do usuário
-                    warnings.append(
-                        f"Fonte '{source}' sem tecla direta mapeada; abri o menu de fontes."
-                    )
-                    _run_async(tv.send_key("KEY_SOURCE"))
+                    key = SOURCE_KEY_MAP.get(source)
+                    if key:
+                        _run_async(tv.send_key(key))
+                    else:
+                        # sem tecla direta mapeada pra essa fonte: abre o menu
+                        # de fontes e deixa a seleção final por conta do usuário
+                        warnings.append(
+                            f"Fonte '{source}' sem tecla direta mapeada; abri o menu de fontes."
+                        )
+                        _run_async(tv.send_key("KEY_SOURCE"))
 
             elif action == "open_app":
                 if app_name and not _open_app_by_name(tv, app_name):
