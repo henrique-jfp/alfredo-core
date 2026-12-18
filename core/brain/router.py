@@ -317,9 +317,11 @@ class AgentRouter:
                                             "action": {
                                                 "type": "string",
                                                 "description": "Ação a realizar",
-                                                "enum": ["power_on", "power_off", "mute", "unmute", "volume_up", "volume_down", "set_volume", "open_app"]
+                                                "enum": ["power_on", "power_off", "mute", "unmute", "volume_up", "volume_down", "set_volume", "open_app", "channel_name", "select_source"]
                                             },
                                             "app_name": {"type": "string", "description": "Nome do app (ex: netflix, youtube)"},
+                                            "channel_name": {"type": "string", "description": "Nome do canal na antena (ex: globo)"},
+                                            "source": {"type": "string", "description": "Entrada/fonte da TV (ex: antena, hdmi1, hdmi2)"},
                                             "volume": {"type": "integer", "description": "Volume (apenas set_volume)"},
                                             "target_room": {"type": "string", "description": "Cômodo alvo opcional (ex: 'sala', 'quarto')."}
                                         },

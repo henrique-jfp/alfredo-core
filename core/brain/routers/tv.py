@@ -3,7 +3,7 @@ from core.brain.semantic_router import Route, _and, _not
 
 _TV = "tv|televisao"
 _CHANNEL_NAMES = "globo|sbt|record|band|redetv|cultura|sportv|globonews|gnt|multishow|premiere|combate"
-_APPS = "claro tv\\+|claro tv|amazon prime|prime video|apple tv|hbo max|disney plus|disney\\+|paramount\\+|paramount|netflix|youtube|spotify|prime|globoplay|disney|hbo|claro"
+_APPS = "claro tv\\+|claro tv|amazon prime|prime video|apple tv|hbo max|disney plus|disney\\+|paramount\\+|paramount|globo play|globoplay|netflix|youtube|spotify|prime|disney|hbo|claro"
 
 # ── Extração de cômodo para comandos de TV ──────────────────────────────
 # Resolve "da sala", "do quarto", "do escritório" etc. O mesmo padrão
@@ -88,6 +88,22 @@ def _parse_tv_open_app(text: str) -> list[dict] | None:
     return [args]
 
 
+def _parse_tv_antenna_globo(text: str) -> list[dict] | None:
+    """Custom parser para 'abre a globo', 'coloca na globo', 'bota na globo',
+    'coloca a televisão na globo' — muda direto para a antena (onde já pega a Globo)."""
+    if not _has_word(text, "globo"):
+        return None
+    if _has_any(text, "claro|globoplay|globo play|globonews|globo news"):
+        return None
+    if not _has_any(text, "abre|abri|abrir|abra|coloca|colocar|coloque|bota|bote|botar|poe|ponha|por|muda|mudar|troca|trocar|vai|ir"):
+        return None
+    args = {"action": "channel_name", "channel_name": "globo"}
+    room = _extract_room(text)
+    if room:
+        args["target_room"] = room
+    return [args]
+
+
 ROUTES = [
     # ---- ENERGIA (com extração de cômodo) ----
     Route(
@@ -138,6 +154,16 @@ ROUTES = [
     Route(_and("muda|mudar|troca|trocar|coloca|colocar|vai|ir", "canal")
           + rf"(?=.*\b(?P<channel_name>{_CHANNEL_NAMES})\b)" + _not("claro"),
           "manage_tv", {"action": "channel_name"}, None, True),
+
+    # "abre a globo", "coloca na globo", "coloca a televisão na globo" (sem precisar dizer "canal")
+    Route(
+        r".*",
+        "manage_tv",
+        {},
+        None,
+        True,
+        custom_parser=_parse_tv_antenna_globo,
+    ),
 
     # ---- CANAL DENTRO DE APP ----
     Route(r"(?=.*\bclaro\b)" + _and("canal") + r"(?=.*\b(?P<channel>\d{1,4})\b)",

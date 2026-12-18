@@ -405,6 +405,70 @@ class TestTVAndBedroomRouting(unittest.TestCase):
             inst.open_app.assert_called_once()
             self.assertGreaterEqual(mock_sleep.call_count, 2)
 
+    def test_abre_a_globo_switches_to_antenna_key_tv(self):
+        """'abre a globo' e 'coloca a televisão na globo' devem enviar KEY_TV (antena)
+        sem exigir a palavra 'canal' e sem confundir com 'globoplay'."""
+        self.db.add(models.TVConfig(room_id="ROOM_LIVING", ip_address="192.168.0.2"))
+        self.db.commit()
+
+        for phrase in ("abre a globo", "alexa coloca a televisão na globo", "bota na globo"):
+            match = self.router.match(phrase)
+            self.assertIsNotNone(match, phrase)
+            tool_name, tool_args, _ = match
+            self.assertEqual(tool_name, "manage_tv", phrase)
+            self.assertEqual(tool_args["actions"][0]["action"], "channel_name", phrase)
+            self.assertEqual(tool_args["actions"][0]["channel_name"], "globo", phrase)
+
+            with patch("core.brain.skills.tv_skill.SamsungTVManager") as mock_tv_cls:
+                inst = MagicMock()
+
+                async def fake_status():
+                    return {"device": {"PowerState": "on"}}
+
+                async def fake_send_key(key):
+                    return True
+
+                inst.get_status.side_effect = fake_status
+                inst.send_key.side_effect = fake_send_key
+                mock_tv_cls.return_value = inst
+
+                res = TVSkill().execute_tool(
+                    tool_args,
+                    {"db": self.db, "room_id": "ROOM_BEDROOM_MASTER", "source": "whatsapp"},
+                )
+                self.assertEqual(res, "Ok!")
+                inst.send_key.assert_called_once_with("KEY_TV")
+
+        # 'abre o globoplay' / 'abre o globo play' NÃO deve virar antena Globo
+        for app_phrase in ("abre o globoplay", "abre o globo play"):
+            m_app = self.router.match(app_phrase)
+            self.assertIsNotNone(m_app, app_phrase)
+            self.assertEqual(m_app[1]["actions"][0]["action"], "open_app", app_phrase)
+
+    @patch("core.brain.skills.smart_home_skill._execute_ha_calls", return_value=(1, 0))
+    @patch("core.brain.skills.tv_skill.TVSkill.execute_tool", return_value="Ok!")
+    def test_compound_light_tv_and_globo_antenna(self, mock_tv_exec, mock_ha_exec):
+        phrase = "liga a luz da sala, liga a tv e coloca na globo"
+        match = self.router.match(phrase)
+        self.assertIsNotNone(match)
+        tool_name, tool_args, _ = match
+        self.assertEqual(tool_name, "manage_smart_device")
+
+        res = SmartHomeSkill().execute_tool(
+            tool_args,
+            {"db": self.db, "room_id": "ROOM_LIVING", "source": "whatsapp"},
+        )
+        self.assertEqual(res["status"], "success")
+        mock_ha_exec.assert_called_once()
+        tv_args = mock_tv_exec.call_args[0][0]
+        self.assertEqual(
+            tv_args["actions"],
+            [
+                {"action": "power_on", "target_room": "ROOM_LIVING"},
+                {"action": "channel_name", "channel_name": "globo"},
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

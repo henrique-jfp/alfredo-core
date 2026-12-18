@@ -352,17 +352,22 @@ class SmartHomeSkill:
                 # Se pediu TV e o cômodo não tem cena IR no smart_devices (ex: TV Samsung da sala
                 # em comando composto "liga a luz da sala, ventilador no 3, liga a TV e abre o netflix"),
                 # delega para TVSkill (incluindo open_app em sequência quando houver app_name).
-                if device_type == "tv" and action in ("turn_on", "turn_off", "open_app"):
+                if device_type == "tv" and action in ("turn_on", "turn_off", "open_app", "channel_name"):
                     app_name = cmd.get("app_name")
+                    channel_name = cmd.get("channel_name")
                     tv_actions = []
                     if action == "turn_on":
                         tv_actions.append({"action": "power_on", "target_room": resolved_room_id})
                         if app_name:
                             tv_actions.append({"action": "open_app", "app_name": app_name})
+                        elif channel_name:
+                            tv_actions.append({"action": "channel_name", "channel_name": channel_name})
                     elif action == "turn_off":
                         tv_actions.append({"action": "power_off", "target_room": resolved_room_id})
                     elif action == "open_app" and app_name:
                         tv_actions.append({"action": "open_app", "app_name": app_name, "target_room": resolved_room_id})
+                    elif action == "channel_name" and channel_name:
+                        tv_actions.append({"action": "channel_name", "channel_name": channel_name, "target_room": resolved_room_id})
                     if tv_actions:
                         tv_delegations.append({
                             "actions": tv_actions,

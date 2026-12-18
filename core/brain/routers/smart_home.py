@@ -117,6 +117,7 @@ _TV_APPS: list[tuple[str, str]] = [
     ("disney+", "disney"),
     ("paramount+", "paramount"),
     ("paramount", "paramount"),
+    ("globo play", "globoplay"),
     ("globoplay", "globoplay"),
     ("netflix", "netflix"),
     ("youtube", "youtube"),
@@ -650,16 +651,28 @@ def _parse_smart_home(text: str) -> list[dict] | None:
     if has_switch:
         _add_cmd(device_type="switch")
         
-    # 7. TV (IR ou combinada com outros dispositivos smart home + app opcional)
+    # 7. TV (IR ou combinada com outros dispositivos smart home + app/canal antena opcional)
     tv_app = _extract_tv_app(text) if (has_tv or (commands and _has_any(text, _ACTIONS_OPEN_APP))) else None
+    has_antenna_globo = (
+        _has_word(text, "globo")
+        and not _has_word(text, "claro")
+        and not _has_word(text, "globoplay")
+        and not _has_word(text, "globo play")
+        and not _has_word(text, "globonews")
+        and not _has_word(text, "globo news")
+    )
     if has_tv:
-        extra_tv = {"app_name": tv_app} if (tv_app and not is_off) else {}
+        extra_tv = {}
+        if tv_app and not is_off:
+            extra_tv["app_name"] = tv_app
+        elif has_antenna_globo and not is_off:
+            extra_tv["channel_name"] = "globo"
         if scene_prefix in ["casal", "quarto_laura", "escritorio"]:
             _add_cmd(device_type="tv", **extra_tv)
         elif commands:
-            # Comando composto ("liga a luz da sala, ventilador no 3, liga a tv e abre o netflix"):
-            # inclui TV (e app, se houver) no lote — SmartHomeSkill resolve via cena IR se existir
-            # no cômodo, ou delega para TVSkill (Samsung) com power_on + open_app!
+            # Comando composto ("liga a luz da sala, ventilador no 3, liga a tv e abre o netflix/globo"):
+            # inclui TV (e app/canal, se houver) no lote — SmartHomeSkill resolve via cena IR se existir
+            # no cômodo, ou delega para TVSkill (Samsung) com power_on + open_app/channel_name!
             _add_cmd(device_type="tv", **extra_tv)
         else:
             return None  # TV isolada sem cômodo IR explícito → TVSkill resolve pelo contexto (sala ou quarto)
@@ -667,6 +680,9 @@ def _parse_smart_home(text: str) -> list[dict] | None:
         # Comando composto sem mencionar a palavra "tv" explicitamente
         # (ex: "liga a luz da sala e abre o netflix")
         _add_cmd(device_type="tv", action="open_app", app_name=tv_app)
+    elif has_antenna_globo and commands and not is_off and _has_any(text, _ACTIONS_OPEN_APP):
+        # Comando composto sem mencionar "tv" (ex: "liga a luz da sala e coloca na globo")
+        _add_cmd(device_type="tv", action="channel_name", channel_name="globo")
 
     if commands:
         return commands

@@ -237,6 +237,7 @@ KNOWN_APP_IDS = {
     "prime video": "3201910019365,3201512006785",
     "prime": "3201910019365,3201512006785",
     "globoplay": "3201603008210",
+    "globo play": "3201603008210",
     "disney": "3201901017640",
     "hbo max": "3202301029760,3201807016597,3201601007230",
     "hbo": "3202301029760,3201807016597,3201601007230",
@@ -525,15 +526,23 @@ class TVSkill:
 
             elif action == "channel_name":
                 # canal do sintonizador nativo (antena), pedido por nome
-                # ("coloca o canal do globo")
-                channel_name = op.get("channel_name")
-                channel = ANTENNA_CHANNEL_MAP.get(channel_name) if channel_name else None
-                if channel:
-                    _send_channel_digits(tv, channel)
+                # ("abre a globo", "coloca na globo", "coloca no canal da globo").
+                # Primeiro envia KEY_TV para sair de qualquer app (Netflix/Prime/etc)
+                # e mudar para a entrada da antena.
+                channel_name = (op.get("channel_name") or "").strip().lower()
+                if channel_name == "globo":
+                    # Na casa do usuário, mudar para antena (KEY_TV) já cai direto na Globo.
+                    _run_async(tv.send_key("KEY_TV"))
                 else:
-                    warnings.append(
-                        f"Canal '{channel_name}' não está em ANTENNA_CHANNEL_MAP."
-                    )
+                    channel = ANTENNA_CHANNEL_MAP.get(channel_name) if channel_name else None
+                    if channel:
+                        _run_async(tv.send_key("KEY_TV"))
+                        time.sleep(1.5)
+                        _send_channel_digits(tv, channel)
+                    else:
+                        warnings.append(
+                            f"Canal '{channel_name}' não está em ANTENNA_CHANNEL_MAP."
+                        )
 
             elif action == "app_channel_change":
                 # troca de canal DENTRO de um app (ex: Claro tv+), diferente
