@@ -497,6 +497,16 @@ class SamsungTVManager:
         except Exception:
             return False
 
+    async def launch_native_app(self, app_id: str) -> bool:
+        """Inicia um app nativo do Tizen (ex: 'org.tizen.tv-viewer' para TV ao vivo/antena)
+        via WebSocket 8002 usando NATIVE_LAUNCH (e fallback DEEP_LINK)."""
+        logger.info("Iniciando app nativo Tizen %s na TV %s", app_id, self.ip)
+        r1 = await self._run_local_command(self.tv.run_app, app_id, "NATIVE_LAUNCH")
+        if r1 is not self._LOCAL_FAIL:
+            return True
+        r2 = await self._run_local_command(self.tv.run_app, app_id, "DEEP_LINK")
+        return r2 is not self._LOCAL_FAIL
+
     async def open_app(self, app_id: str, app_name: str = ""):
         """Abre um aplicativo na TV — tenta múltiplas estratégias em ordem.
 

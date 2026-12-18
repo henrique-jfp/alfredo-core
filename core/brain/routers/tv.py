@@ -3,7 +3,7 @@ from core.brain.semantic_router import Route, _and, _not
 
 _TV = "tv|televisao"
 _CHANNEL_NAMES = "globo|sbt|record|band|redetv|cultura|sportv|globonews|gnt|multishow|premiere|combate"
-_APPS = "claro tv\\+|claro tv|amazon prime|prime video|apple tv|hbo max|disney plus|disney\\+|paramount\\+|paramount|globo play|globoplay|netflix|youtube|spotify|prime|disney|hbo|claro"
+_APPS = "samsung tv plus|claro tv\\+|claro tv|amazon prime|prime video|apple tv|hbo max|disney plus|disney\\+|paramount\\+|paramount|globo play|globoplay|stremio|moonlight|xbox|netflix|youtube|spotify|prime|disney|hbo|claro"
 
 # ── Extração de cômodo para comandos de TV ──────────────────────────────
 # Resolve "da sala", "do quarto", "do escritório" etc. O mesmo padrão
@@ -192,7 +192,8 @@ ROUTES = [
 
     # ---- REPRODUÇÃO ----
     Route(r"(?=.*\b(?:play|toca|tocar|reproduz|reproduzir)\b)"
-          rf"(?=.*\b(?:video|filme|serie|programa|episodio|conteudo|(?P<app_name>{_APPS}))\b)",
+          rf"(?=.*\b(?:video|filme|serie|programa|episodio|conteudo|(?P<app_name>{_APPS}))\b)"
+          + _not("abre|abri|abrir|abra|globo play"),
           "manage_tv", {"action": "media_play"}, None, True),
 
     Route(r"(?=.*\b(?:pausa|pausar)\b)"

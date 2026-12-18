@@ -408,8 +408,8 @@ class TestTVAndBedroomRouting(unittest.TestCase):
 
     @patch("core.brain.skills.tv_skill.time.sleep")
     def test_abre_a_globo_switches_to_antenna_key_tv(self, _mock_sleep):
-        """'abre a globo' e 'coloca a televisão na globo' devem enviar a macro de antena
-        (KEY_EXIT -> KEY_DTV -> KEY_TV -> KEY_CHUP) sem exigir a palavra 'canal'."""
+        """'abre a globo' e 'coloca a televisão na globo' devem iniciar org.tizen.tv-viewer
+        (app nativo 'TV ao vivo / Ar') sem exigir a palavra 'canal'."""
         self.db.add(models.TVConfig(room_id="ROOM_LIVING", ip_address="192.168.0.2"))
         self.db.commit()
 
@@ -427,15 +427,11 @@ class TestTVAndBedroomRouting(unittest.TestCase):
                 async def fake_status():
                     return {"device": {"PowerState": "on"}}
 
-                async def fake_send_key(key):
+                async def fake_launch_native(app_id):
                     return True
 
-                async def fake_select_source(src):
-                    return False
-
                 inst.get_status.side_effect = fake_status
-                inst.send_key.side_effect = fake_send_key
-                inst.select_source.side_effect = fake_select_source
+                inst.launch_native_app.side_effect = fake_launch_native
                 mock_tv_cls.return_value = inst
 
                 res = TVSkill().execute_tool(
@@ -443,13 +439,13 @@ class TestTVAndBedroomRouting(unittest.TestCase):
                     {"db": self.db, "room_id": "ROOM_BEDROOM_MASTER", "source": "whatsapp"},
                 )
                 self.assertEqual(res, "Ok!")
-                sent_keys = [c[0][0] for c in inst.send_key.call_args_list]
-                self.assertEqual(sent_keys, ["KEY_EXIT", "KEY_DTV", "KEY_TV", "KEY_CHUP"])
+                inst.launch_native_app.assert_called_once_with("org.tizen.tv-viewer")
 
-        # 'abre o globoplay' / 'abre o globo play' NÃO deve virar antena Globo
-        for app_phrase in ("abre o globoplay", "abre o globo play"):
+        # 'abre o globoplay' / 'abre o globo play' NÃO deve virar antena Globo nem disparar media_play
+        for app_phrase in ("abre o globoplay", "abre o globo play", "abre a claro tv", "abre o stremio"):
             m_app = self.router.match(app_phrase)
             self.assertIsNotNone(m_app, app_phrase)
+            self.assertEqual(len(m_app[1]["actions"]), 1, app_phrase)
             self.assertEqual(m_app[1]["actions"][0]["action"], "open_app", app_phrase)
 
     @patch("core.brain.skills.smart_home_skill._execute_ha_calls", return_value=(1, 0))

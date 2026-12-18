@@ -107,6 +107,7 @@ _WORDS_TV = frozenset({"tv", "televisao", "televisão"})
 
 # Apps de TV suportados em comandos compostos ("liga a luz da sala, liga a tv e abre o netflix")
 _TV_APPS: list[tuple[str, str]] = [
+    ("samsung tv plus", "samsung tv plus"),
     ("claro tv+", "claro tv+"),
     ("claro tv", "claro tv+"),
     ("amazon prime", "prime video"),
@@ -119,6 +120,9 @@ _TV_APPS: list[tuple[str, str]] = [
     ("paramount", "paramount"),
     ("globo play", "globoplay"),
     ("globoplay", "globoplay"),
+    ("stremio", "stremio"),
+    ("moonlight", "moonlight"),
+    ("xbox", "xbox"),
     ("netflix", "netflix"),
     ("youtube", "youtube"),
     ("spotify", "spotify"),

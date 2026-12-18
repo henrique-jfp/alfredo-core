@@ -228,25 +228,33 @@ ANTENNA_CHANNEL_MAP = {
 # Preencha com os números reais do seu guia de canais Claro tv+.
 
 
-# IDs de app fixos conhecidos (fallback: busca dinâmica na TV se não achar aqui)
+# IDs de app validados diretamente na TV Samsung Tizen (UN50U8600FGXZD)
 KNOWN_APP_IDS = {
     "netflix": "3201907018807,11101200001",
-    "youtube": "3201512006785,111299001912",
-    "spotify": "3201606009684",
-    "amazon prime": "3201910019365,3201512006785",
-    "prime video": "3201910019365,3201512006785",
-    "prime": "3201910019365,3201512006785",
-    "globoplay": "3201603008210",
-    "globo play": "3201603008210",
-    "disney": "3201901017640",
-    "hbo max": "3202301029760,3201807016597,3201601007230",
-    "hbo": "3202301029760,3201807016597,3201601007230",
-    "max": "3202301029760,3201807016597,3201601007230",
+    "youtube": "111299001912,9Ur5IzDKqV.TizenYouTube",
+    "spotify": "3201606009684,rJeHak5zRg.Spotify",
+    "amazon prime": "3201910019365",
+    "prime video": "3201910019365",
+    "prime": "3201910019365",
+    "globoplay": "LnLzvqrcEY.globo,3201603008210",
+    "globo play": "LnLzvqrcEY.globo,3201603008210",
+    "claro tv+": "WolxqkAYle.ClarotvmaisBrasil",
+    "claro tv": "WolxqkAYle.ClarotvmaisBrasil",
+    "claro": "WolxqkAYle.ClarotvmaisBrasil",
+    "disney": "3201901017640,MCmYXNxgcu.DisneyPlus",
+    "disney plus": "3201901017640,MCmYXNxgcu.DisneyPlus",
+    "disney+": "3201901017640,MCmYXNxgcu.DisneyPlus",
+    "hbo max": "3202301029760,5b8c3eb16b.BeamCTVDev",
+    "hbo": "3202301029760,5b8c3eb16b.BeamCTVDev",
+    "max": "3202301029760,5b8c3eb16b.BeamCTVDev",
     "apple tv": "3201807016597",
-    "paramount": "3201710014981",
-    "paramount+": "3201710014981",
-    "disney plus": "3201901017640",
-    "disney+": "3201901017640",
+    "paramount": "rJyOSqC6Up.PPlusIntl,3201710014981",
+    "paramount+": "rJyOSqC6Up.PPlusIntl,3201710014981",
+    "stremio": "IkWsFHtOY9.Stremio",
+    "moonlight": "MoonLightS.MoonlightWasm",
+    "xbox": "GHI3a0zMSx.XboxGamePass",
+    "samsung tv plus": "HEPsqFNie0.tvplusstandalone",
+    "samsung tv": "HEPsqFNie0.tvplusstandalone",
 }
 
 
@@ -282,9 +290,11 @@ def _send_channel_digits(tv: SamsungTVManager, channel: Any) -> None:
 
 
 def _switch_to_antenna(tv: SamsungTVManager) -> None:
-    """Sai de qualquer app aberto (Netflix/Prime/etc) e força o sintonizador de TV aberta/antena.
-    Usa KEY_EXIT para sair de apps, tenta select_source('TV') via Home Assistant (integração
-    Samsung Smart TV local) e reforça com KEY_DTV -> KEY_TV -> KEY_CHUP se o HA não estiver ativo."""
+    """Abre o app nativo 'TV ao vivo (Ar)' ('org.tizen.tv-viewer') na Samsung Tizen,
+    que na casa do usuário cai direto na Globo. Caso falhe, tenta select_source('TV')
+    e fallback de teclas."""
+    if _run_async(tv.launch_native_app("org.tizen.tv-viewer")):
+        return
     _run_async(tv.send_key("KEY_EXIT"))
     time.sleep(0.8)
     if _run_async(tv.select_source("TV")):
