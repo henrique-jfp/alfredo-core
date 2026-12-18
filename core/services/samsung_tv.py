@@ -212,40 +212,56 @@ class SamsungTVManager:
         2. SmartThings (switch.on) — se PAT válido.
         3. Rede local (porta 8001/8002 + WOL).
         """
+        ir_power_scene = os.getenv("HOME_ASSISTANT_TV_POWER_SCENE", "").strip()
+        if ir_power_scene:
+            # Verifica primeiro se a TV já está ligada (evita toggle IR desligar uma TV ligada)
+            local_info = await self._run_local_command(self.tv.rest_device_info)
+            if isinstance(local_info, dict) and local_info is not self._LOCAL_FAIL:
+                pstate = str(local_info.get("device", {}).get("PowerState", "")).lower()
+                if pstate == "on":
+                    logger.info(f"TV {self.ip} já está ligada (PowerState=on); ignorando cena IR {ir_power_scene}.")
+                    return True
+            ha = self._get_ha_manager()
+            if ha:
+                logger.info(f"Ligando TV {self.ip} instantaneamente via cena IR {ir_power_scene}.")
+                try:
+                    await asyncio.to_thread(ha.turn_on, ir_power_scene)
+                    return True
+                except Exception as e:
+                    logger.warning(f"Falha ao acionar cena IR {ir_power_scene}: {e}")
+
         if await self._ha_call("turn_on"):
             logger.info("Sinal Power On enviado via Home Assistant (media_player.turn_on).")
             local_info = await self._run_local_command(self.tv.rest_device_info)
             if isinstance(local_info, dict) and local_info is not self._LOCAL_FAIL:
                 pstate = str(local_info.get("device", {}).get("PowerState", "")).lower()
-                if pstate in ("standby", "off"):
-                    await asyncio.sleep(1.0)
-                    recheck = await self._run_local_command(self.tv.rest_device_info)
-                    pstate2 = str((recheck or {}).get("device", {}).get("PowerState", "")).lower() if isinstance(recheck, dict) else ""
-                    if pstate2 in ("standby", "off"):
-                        # HA media_player.turn_on nem sempre envia WOL na LAN do host; reforça com WOL direto
-                        if self._send_wol():
-                            await asyncio.sleep(2.5)
-                            recheck_wol = await self._run_local_command(self.tv.rest_device_info)
-                            pstate2 = str((recheck_wol or {}).get("device", {}).get("PowerState", "")).lower() if isinstance(recheck_wol, dict) else ""
-                    if pstate2 in ("standby", "off"):
-                        # Cena IR opcional (ex: Central IR/RF da sala) se configurada no .env
-                        ir_power_scene = os.getenv("HOME_ASSISTANT_TV_POWER_SCENE", "").strip()
-                        ha = self._get_ha_manager() if ir_power_scene else None
-                        if ha and ir_power_scene:
-                            logger.info(f"TV {self.ip} permaneceu em '{pstate2}' — acionando cena IR {ir_power_scene}.")
-                            try:
-                                await asyncio.to_thread(ha.turn_on, ir_power_scene)
-                                await asyncio.sleep(2.5)
-                                recheck_ir = await self._run_local_command(self.tv.rest_device_info)
-                                pstate2 = str((recheck_ir or {}).get("device", {}).get("PowerState", "")).lower() if isinstance(recheck_ir, dict) else ""
-                            except Exception as e:
-                                logger.warning(f"Falha ao acionar cena IR {ir_power_scene}: {e}")
-                    if pstate2 in ("standby", "off"):
-                        logger.warning(
-                            f"TV {self.ip} permaneceu em '{pstate2}' após HA turn_on e WOL. "
-                            "Verifique 'Ligar com celular / Controle remoto IP' na TV ou configure HOME_ASSISTANT_TV_POWER_SCENE."
-                        )
-                        return False
+            else:
+                pstate = "offline"
+
+            if pstate in ("standby", "off", "offline"):
+                await asyncio.sleep(1.0)
+                recheck = await self._run_local_command(self.tv.rest_device_info)
+                if isinstance(recheck, dict) and recheck is not self._LOCAL_FAIL:
+                    pstate2 = str(recheck.get("device", {}).get("PowerState", "")).lower()
+                else:
+                    pstate2 = "offline"
+
+                if pstate2 in ("standby", "off", "offline"):
+                    # HA media_player.turn_on nem sempre envia WOL na LAN do host; reforça com WOL direto
+                    if self._send_wol():
+                        await asyncio.sleep(2.5)
+                        recheck_wol = await self._run_local_command(self.tv.rest_device_info)
+                        if isinstance(recheck_wol, dict) and recheck_wol is not self._LOCAL_FAIL:
+                            pstate2 = str(recheck_wol.get("device", {}).get("PowerState", "")).lower()
+                        else:
+                            pstate2 = "offline"
+
+                if pstate2 in ("standby", "off", "offline"):
+                    logger.warning(
+                        f"TV {self.ip} permaneceu em '{pstate2}' após HA turn_on e WOL. "
+                        "Verifique 'Ligar com celular / Controle remoto IP' na TV ou configure HOME_ASSISTANT_TV_POWER_SCENE."
+                    )
+                    return False
             return True
 
         if await self._ensure_smartthings():
