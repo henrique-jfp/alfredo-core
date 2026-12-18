@@ -116,7 +116,8 @@ class TestSamsungTVHomeAssistantFallback(unittest.IsolatedAsyncioTestCase):
                 smartthings_pat="expired-pat",
                 smartthings_device_id="dev-123",
             )
-            ok = await tv.power_on()
+            with patch.object(tv, "_run_local_command", return_value={"device": {"PowerState": "on"}}):
+                ok = await tv.power_on()
         self.assertTrue(ok)
         ha_inst.turn_on.assert_called_once_with("media_player.samsung_tv_sala")
 
@@ -429,8 +430,12 @@ class TestTVAndBedroomRouting(unittest.TestCase):
                 async def fake_send_key(key):
                     return True
 
+                async def fake_select_source(src):
+                    return False
+
                 inst.get_status.side_effect = fake_status
                 inst.send_key.side_effect = fake_send_key
+                inst.select_source.side_effect = fake_select_source
                 mock_tv_cls.return_value = inst
 
                 res = TVSkill().execute_tool(

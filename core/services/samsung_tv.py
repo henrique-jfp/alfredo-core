@@ -125,18 +125,40 @@ class SamsungTVManager:
             logger.warning(f"Falha no controle da TV via Home Assistant ({method_name} em {entity_id}): {e}")
             return False
 
+    async def select_source(self, source: str) -> bool:
+        """Seleciona a fonte/entrada da TV (ex: 'TV', 'HDMI') via Home Assistant."""
+        if await self._ha_call("media_player_select_source", source):
+            logger.info(f"Fonte '{source}' selecionada via Home Assistant.")
+            return True
+        return False
+
     async def power_on(self):
-        """Liga a TV usando a melhor estratégia disponível sem risco de abrir Cast:
+        """Liga a TV priorizando controle 100% local e permanente (sem depender de PAT 24h):
         
-        1. SmartThings (comando absoluto switch.on) — se PAT válido.
-        2. Home Assistant (media_player.turn_on) — apenas se HOME_ASSISTANT_TV_ENTITY explícito.
+        1. Home Assistant (media_player.turn_on) — se HOME_ASSISTANT_TV_ENTITY explícito.
+           Se a TV estiver em standby de rede e continuar em standby após turn_on, reforça com KEY_POWER.
+        2. SmartThings (switch.on) — se PAT válido.
         3. Rede local (porta 8001/8002 + WOL):
-           - Se a TV responde na porta 8001 com PowerState == 'standby', envia KEY_POWER
-             via WebSocket 8002 (liga direto a TV sem depender de WOL nem SmartThings).
-           - Se PowerState == 'on', já está ligada (não envia toggle para não desligar!).
-           - Se estiver offline (deep sleep), envia magic packet WOL; se a rede acordar
-             em standby logo em seguida, envia KEY_POWER também.
+           - Se PowerState == 'standby', envia KEY_POWER via WebSocket 8002.
+           - Se PowerState == 'on', já está ligada (não envia toggle).
+           - Se offline, envia WOL e, se acordar em standby, envia KEY_POWER.
         """
+        if await self._ha_call("turn_on"):
+            logger.info("Sinal Power On enviado via Home Assistant (media_player.turn_on).")
+            # Em alguns modelos Samsung Tizen em standby, media_player.turn_on dispara WOL
+            # sem acordar a tela. Checa brevemente: se ainda estiver em 'standby', reforça com KEY_POWER.
+            local_info = await self._run_local_command(self.tv.rest_device_info)
+            if isinstance(local_info, dict) and local_info is not self._LOCAL_FAIL:
+                pstate = str(local_info.get("device", {}).get("PowerState", "")).lower()
+                if pstate in ("standby", "off"):
+                    await asyncio.sleep(1.0)
+                    recheck = await self._run_local_command(self.tv.rest_device_info)
+                    pstate2 = str((recheck or {}).get("device", {}).get("PowerState", "")).lower() if isinstance(recheck, dict) else ""
+                    if pstate2 in ("standby", "off"):
+                        logger.info(f"TV {self.ip} permaneceu em '{pstate2}' após HA turn_on — reforçando com KEY_POWER.")
+                        await self._run_local_command(self.tv.send_key, "KEY_POWER")
+            return True
+
         if await self._ensure_smartthings():
             try:
                 url = f"https://api.smartthings.com/v1/devices/{self.smartthings_device_id}/commands"
@@ -150,11 +172,7 @@ class SamsungTVManager:
             except Exception as e:
                 logger.error(f"Erro no Power On via SmartThings: {e}")
 
-        if await self._ha_call("turn_on"):
-            logger.info("Sinal Power On enviado via Home Assistant (media_player.turn_on).")
-            return True
-
-        # Estratégia local inteligente (porta 8001 + WebSocket 8002 + WOL)
+        # Estratégia local direta (porta 8001 + WebSocket 8002 + WOL)
         local_info = await self._run_local_command(self.tv.rest_device_info)
         if isinstance(local_info, dict) and local_info is not self._LOCAL_FAIL:
             pstate = str(local_info.get("device", {}).get("PowerState", "")).lower()
@@ -176,7 +194,6 @@ class SamsungTVManager:
                 except Exception:
                     pass
             logger.info(f"Magic packet (WOL) enviado para ligar a TV (broadcast {broadcast}).")
-            # Aguarda brevemente: se a TV acordou apenas a rede em standby, manda KEY_POWER
             await asyncio.sleep(2.0)
             after_wol = await self._run_local_command(self.tv.rest_device_info)
             if isinstance(after_wol, dict) and after_wol is not self._LOCAL_FAIL:
@@ -319,7 +336,11 @@ class SamsungTVManager:
         return ok
 
     async def power_off(self):
-        """Desliga a TV via SmartThings (Nível 1), Home Assistant (Nível 2) ou controle remoto (Nível 3)."""
+        """Desliga a TV via Home Assistant (Nível 1 local), SmartThings (Nível 2) ou controle remoto (Nível 3)."""
+        if await self._ha_call("turn_off"):
+            logger.info("Sinal Power Off enviado via Home Assistant (media_player.turn_off).")
+            return True
+
         if await self._ensure_smartthings():
             try:
                 url = f"https://api.smartthings.com/v1/devices/{self.smartthings_device_id}/commands"
@@ -332,10 +353,6 @@ class SamsungTVManager:
                 logger.warning(f"SmartThings Power Off respondeu HTTP {response.status_code}: {response.text[:200]}")
             except Exception as e:
                 logger.error(f"Erro no Power Off via SmartThings: {e}")
-
-        if await self._ha_call("turn_off"):
-            logger.info("Sinal Power Off enviado via Home Assistant (media_player.turn_off).")
-            return True
 
         local_info = await self._run_local_command(self.tv.rest_device_info)
         if isinstance(local_info, dict) and local_info is not self._LOCAL_FAIL:
@@ -378,6 +395,10 @@ class SamsungTVManager:
         (KEY_MUTE, toggle) se o SmartThings não estiver configurado ou falhar
         — nesse caso não há garantia de que o resultado final seja o pedido.
         """
+        if await self._ha_call("media_player_mute", mute):
+            logger.info(f"Mute={mute} definido via Home Assistant (comando absoluto, sem toggle).")
+            return True
+
         if await self._ensure_smartthings():
             try:
                 url = f"https://api.smartthings.com/v1/devices/{self.smartthings_device_id}/commands"
@@ -391,10 +412,6 @@ class SamsungTVManager:
                 logger.warning(f"SmartThings respondeu {response.status_code} ao tentar mute={mute}.")
             except Exception as e:
                 logger.error(f"Erro ao definir mute via SmartThings: {e}")
-
-        if await self._ha_call("media_player_mute", mute):
-            logger.info(f"Mute={mute} definido via Home Assistant (comando absoluto, sem toggle).")
-            return True
 
         if not allow_toggle_fallback:
             logger.info(
@@ -427,6 +444,10 @@ class SamsungTVManager:
         Se o SmartThings falhar, o servidor retorna False (a LLM pode
         informar que não foi possível ajustar o volume).
         """
+        if await self._ha_call("media_player_set_volume", volume):
+            logger.info(f"Volume setado para {volume} via Home Assistant.")
+            return True
+
         if await self._ensure_smartthings():
             try:
                 url = f"https://api.smartthings.com/v1/devices/{self.smartthings_device_id}/commands"
@@ -438,11 +459,7 @@ class SamsungTVManager:
             except Exception as e:
                 logger.error(f"Erro ao setar volume via SmartThings: {e}")
 
-        if await self._ha_call("media_player_set_volume", volume):
-            logger.info(f"Volume setado para {volume} via Home Assistant.")
-            return True
-
-        logger.warning(f"Volume {volume}: SmartThings e Home Assistant falharam. "
+        logger.warning(f"Volume {volume}: Home Assistant e SmartThings falharam. "
                        "O satélite deve tratar este comando offline.")
         return False
 

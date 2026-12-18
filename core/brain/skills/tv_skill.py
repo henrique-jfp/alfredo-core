@@ -283,9 +283,15 @@ def _send_channel_digits(tv: SamsungTVManager, channel: Any) -> None:
 
 def _switch_to_antenna(tv: SamsungTVManager) -> None:
     """Sai de qualquer app aberto (Netflix/Prime/etc) e força o sintonizador de TV aberta/antena.
-    Em TVs Samsung Tizen 2024/2025, KEY_TV sozinho costuma ser ignorado dentro de apps;
-    a macro KEY_EXIT -> KEY_DTV -> KEY_TV -> KEY_CHUP força o retorno à antena."""
-    for key in ("KEY_EXIT", "KEY_DTV", "KEY_TV", "KEY_CHUP"):
+    Usa KEY_EXIT para sair de apps, tenta select_source('TV') via Home Assistant (integração
+    Samsung Smart TV local) e reforça com KEY_DTV -> KEY_TV -> KEY_CHUP se o HA não estiver ativo."""
+    _run_async(tv.send_key("KEY_EXIT"))
+    time.sleep(0.8)
+    if _run_async(tv.select_source("TV")):
+        time.sleep(0.8)
+        _run_async(tv.send_key("KEY_CHUP"))
+        return
+    for key in ("KEY_DTV", "KEY_TV", "KEY_CHUP"):
         _run_async(tv.send_key(key))
         time.sleep(0.8)
 
