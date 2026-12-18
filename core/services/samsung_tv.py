@@ -109,6 +109,60 @@ class SamsungTVManager:
 
         return None
 
+    async def _resolve_ha_remote(self) -> Optional[str]:
+        """Resolve a entidade remote.* correspondente à TV Samsung no Home Assistant."""
+        env_remote = os.getenv("HOME_ASSISTANT_TV_REMOTE_ENTITY", "").strip()
+        if env_remote:
+            return env_remote
+        media_entity = await self._resolve_ha_media_player()
+        if media_entity and media_entity.startswith("media_player."):
+            return "remote." + media_entity[len("media_player."):]
+        return None
+
+    async def send_ha_key(self, key: str) -> bool:
+        """Envia uma tecla via remote.send_command do Home Assistant (conexão WS persistente),
+        com fallback para WebSocket local samsungtvws."""
+        ha = self._get_ha_manager()
+        remote_entity = await self._resolve_ha_remote()
+        if ha and remote_entity:
+            try:
+                await asyncio.to_thread(ha.send_remote_command, remote_entity, key)
+                return True
+            except Exception as e:
+                logger.warning(f"Falha ao enviar {key} via HA ({remote_entity}): {e}")
+        res = await self.send_key(key)
+        return res is not self._LOCAL_FAIL
+
+    async def play_channel(self, channel: str) -> bool:
+        """Sintoniza um canal de TV via media_player.play_media (channel) no Home Assistant,
+        com fallback para teclas numéricas locais."""
+        ch = str(channel).strip()
+        if await self._ha_call("media_player_play_channel", ch):
+            logger.info(f"Canal '{ch}' sintonizado via Home Assistant.")
+            return True
+        for digit in ch:
+            if digit.isdigit():
+                await self.send_key(f"KEY_{digit}")
+        await asyncio.sleep(0.4)
+        res = await self.send_key("KEY_ENTER")
+        return res is not self._LOCAL_FAIL
+
+    async def switch_to_live_tv_channel(self, channel: str = "4") -> bool:
+        """Sai de qualquer app (Netflix/YouTube/etc.), entra no sintonizador TV ao vivo
+        e sintoniza o canal informado (ex: '4' para Globo 04.1).
+
+        Sequência validada na Samsung UN50U8600FGXZD (Tizen One UI 2025):
+          KEY_HOME (1.5s) -> KEY_CH_LIST (2.5s) -> KEY_RETURN (0.8s) -> play_media(channel)
+        """
+        logger.info("Mudando TV %s para TV ao vivo (canal %s)", self.ip, channel)
+        await self.send_ha_key("KEY_HOME")
+        await asyncio.sleep(1.5)
+        await self.send_ha_key("KEY_CH_LIST")
+        await asyncio.sleep(2.5)
+        await self.send_ha_key("KEY_RETURN")
+        await asyncio.sleep(0.8)
+        return await self.play_channel(str(channel))
+
     async def _ha_call(self, method_name: str, *args, **kwargs) -> bool:
         """Executa uma operação na entidade media_player.* da TV via Home Assistant."""
         ha = self._get_ha_manager()

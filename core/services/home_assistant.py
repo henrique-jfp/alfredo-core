@@ -205,6 +205,27 @@ class HomeAssistantManager:
             source=source,
         )
 
+    def send_remote_command(self, entity_id: str, command: str) -> bool:
+        """Envia um comando de controle remoto (ex: KEY_HOME, KEY_CH_LIST) via remote.send_command."""
+        logger.info(f"Enviando comando remoto '{command}' para {entity_id} via Home Assistant")
+        return self._call_service(
+            "remote",
+            "send_command",
+            entity_id,
+            command=command,
+        )
+
+    def media_player_play_channel(self, entity_id: str, channel: str) -> bool:
+        """Sintoniza um canal de TV via media_player.play_media (media_content_type='channel')."""
+        logger.info(f"Sintonizando canal '{channel}' em {entity_id} via Home Assistant")
+        return self._call_service(
+            "media_player",
+            "play_media",
+            entity_id,
+            media_content_id=str(channel),
+            media_content_type="channel",
+        )
+
     def is_configured(self) -> bool:
         """Retorna True se URL e token do Home Assistant estão configurados."""
         return bool(self.base_url and self.token)

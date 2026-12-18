@@ -408,8 +408,8 @@ class TestTVAndBedroomRouting(unittest.TestCase):
 
     @patch("core.brain.skills.tv_skill.time.sleep")
     def test_abre_a_globo_switches_to_antenna_key_tv(self, _mock_sleep):
-        """'abre a globo' e 'coloca a televisão na globo' devem iniciar org.tizen.tv-viewer
-        (app nativo 'TV ao vivo / Ar') sem exigir a palavra 'canal'."""
+        """'abre a globo' e 'coloca a televisão na globo' devem chamar switch_to_live_tv_channel('4')
+        (KEY_HOME -> KEY_CH_LIST -> KEY_RETURN -> play_media canal 4) sem exigir a palavra 'canal'."""
         self.db.add(models.TVConfig(room_id="ROOM_LIVING", ip_address="192.168.0.2"))
         self.db.commit()
 
@@ -427,11 +427,11 @@ class TestTVAndBedroomRouting(unittest.TestCase):
                 async def fake_status():
                     return {"device": {"PowerState": "on"}}
 
-                async def fake_launch_native(app_id):
+                async def fake_switch_live(channel="4"):
                     return True
 
                 inst.get_status.side_effect = fake_status
-                inst.launch_native_app.side_effect = fake_launch_native
+                inst.switch_to_live_tv_channel.side_effect = fake_switch_live
                 mock_tv_cls.return_value = inst
 
                 res = TVSkill().execute_tool(
@@ -439,7 +439,36 @@ class TestTVAndBedroomRouting(unittest.TestCase):
                     {"db": self.db, "room_id": "ROOM_BEDROOM_MASTER", "source": "whatsapp"},
                 )
                 self.assertEqual(res, "Ok!")
-                inst.launch_native_app.assert_called_once_with("org.tizen.tv-viewer")
+                inst.switch_to_live_tv_channel.assert_called_once_with("4")
+
+        # Verifica a sequência interna validada na Samsung UN50U8600FGXZD:
+        # KEY_HOME -> KEY_CH_LIST -> KEY_RETURN -> play_media(channel='4')
+        ha = MagicMock()
+        ha.is_configured.return_value = True
+        ha.send_remote_command.return_value = True
+        ha.media_player_play_channel.return_value = True
+
+        with patch("core.services.samsung_tv.SamsungTVWS"), \
+             patch("core.services.samsung_tv.asyncio.sleep", return_value=None):
+            mgr = SamsungTVManager(
+                ip="192.168.0.2",
+                ha_entity_id="media_player.50_crystal_uhd_un50u8600fgxzd",
+            )
+            with patch.object(mgr, "_get_ha_manager", return_value=ha):
+                ok = asyncio.run(mgr.switch_to_live_tv_channel("4"))
+        self.assertTrue(ok)
+        remote_cmds = [c[0] for c in ha.send_remote_command.call_args_list]
+        self.assertEqual(
+            remote_cmds,
+            [
+                ("remote.50_crystal_uhd_un50u8600fgxzd", "KEY_HOME"),
+                ("remote.50_crystal_uhd_un50u8600fgxzd", "KEY_CH_LIST"),
+                ("remote.50_crystal_uhd_un50u8600fgxzd", "KEY_RETURN"),
+            ],
+        )
+        ha.media_player_play_channel.assert_called_once_with(
+            "media_player.50_crystal_uhd_un50u8600fgxzd", "4"
+        )
 
         # 'abre o globoplay' / 'abre o globo play' NÃO deve virar antena Globo nem disparar media_play
         for app_phrase in ("abre o globoplay", "abre o globo play", "abre a claro tv", "abre o stremio"):

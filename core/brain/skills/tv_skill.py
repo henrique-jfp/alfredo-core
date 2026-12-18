@@ -289,21 +289,10 @@ def _send_channel_digits(tv: SamsungTVManager, channel: Any) -> None:
     _run_async(tv.send_key("KEY_ENTER"))
 
 
-def _switch_to_antenna(tv: SamsungTVManager) -> None:
-    """Abre o app nativo 'TV ao vivo (Ar)' ('org.tizen.tv-viewer') na Samsung Tizen,
-    que na casa do usuário cai direto na Globo. Caso falhe, tenta select_source('TV')
-    e fallback de teclas."""
-    if _run_async(tv.launch_native_app("org.tizen.tv-viewer")):
-        return
-    _run_async(tv.send_key("KEY_EXIT"))
-    time.sleep(0.8)
-    if _run_async(tv.select_source("TV")):
-        time.sleep(0.8)
-        _run_async(tv.send_key("KEY_CHUP"))
-        return
-    for key in ("KEY_DTV", "KEY_TV", "KEY_CHUP"):
-        _run_async(tv.send_key(key))
-        time.sleep(0.8)
+def _switch_to_antenna(tv: SamsungTVManager, channel: str = "4") -> None:
+    """Sai de qualquer app aberto (Netflix/YouTube/etc.), entra no sintonizador de TV ao vivo
+    e sintoniza o canal desejado (padrão '4' = Globo 04.1)."""
+    _run_async(tv.switch_to_live_tv_channel(str(channel)))
 
 
 def _resolve_canonical_room_id(target_room: Optional[str], fallback_room_id: Optional[str]) -> Optional[str]:
@@ -553,19 +542,13 @@ class TVSkill:
                 # canal do sintonizador nativo (antena), pedido por nome
                 # ("abre a globo", "coloca na globo", "coloca no canal da globo").
                 channel_name = (op.get("channel_name") or "").strip().lower()
-                if channel_name == "globo":
-                    # Na casa do usuário, mudar para antena já cai direto na Globo.
-                    _switch_to_antenna(tv)
+                channel = ANTENNA_CHANNEL_MAP.get(channel_name) if channel_name else None
+                if channel:
+                    _switch_to_antenna(tv, channel=channel)
                 else:
-                    channel = ANTENNA_CHANNEL_MAP.get(channel_name) if channel_name else None
-                    if channel:
-                        _switch_to_antenna(tv)
-                        time.sleep(0.8)
-                        _send_channel_digits(tv, channel)
-                    else:
-                        warnings.append(
-                            f"Canal '{channel_name}' não está em ANTENNA_CHANNEL_MAP."
-                        )
+                    warnings.append(
+                        f"Canal '{channel_name}' não está em ANTENNA_CHANNEL_MAP."
+                    )
 
             elif action == "app_channel_change":
                 # troca de canal DENTRO de um app (ex: Claro tv+), diferente
