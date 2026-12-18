@@ -186,21 +186,34 @@ class SamsungTVManager:
             return True
         return False
 
+    def _send_wol(self) -> bool:
+        """Envia Wake-on-LAN (Magic Packet) para o MAC da TV em broadcast e unicast (portas 9 e 7)."""
+        if not self.mac:
+            return False
+        broadcast = _broadcast_for_ip(self.ip)
+        targets = [broadcast, "255.255.255.255"]
+        if self.ip:
+            targets.append(self.ip)
+        for dest in targets:
+            for port in (9, 7):
+                try:
+                    send_magic_packet(self.mac, ip_address=dest, port=port)
+                except Exception:
+                    pass
+        logger.info(f"Magic packet (WOL) enviado para {self.mac} (broadcast {broadcast}).")
+        return True
+
     async def power_on(self):
         """Liga a TV priorizando controle 100% local e permanente (sem depender de PAT 24h):
-        
+
         1. Home Assistant (media_player.turn_on) — se HOME_ASSISTANT_TV_ENTITY explícito.
-           Se a TV estiver em standby de rede e continuar em standby após turn_on, reforça com KEY_POWER.
+           Se a TV permanecer em 'standby'/'off' após turn_on, reforça com Wake-on-LAN (WOL),
+           KEY_POWER e cena IR opcional (HOME_ASSISTANT_TV_POWER_SCENE).
         2. SmartThings (switch.on) — se PAT válido.
-        3. Rede local (porta 8001/8002 + WOL):
-           - Se PowerState == 'standby', envia KEY_POWER via WebSocket 8002.
-           - Se PowerState == 'on', já está ligada (não envia toggle).
-           - Se offline, envia WOL e, se acordar em standby, envia KEY_POWER.
+        3. Rede local (porta 8001/8002 + WOL).
         """
         if await self._ha_call("turn_on"):
             logger.info("Sinal Power On enviado via Home Assistant (media_player.turn_on).")
-            # Em alguns modelos Samsung Tizen em standby, media_player.turn_on dispara WOL
-            # sem acordar a tela. Checa brevemente: se ainda estiver em 'standby', reforça com KEY_POWER.
             local_info = await self._run_local_command(self.tv.rest_device_info)
             if isinstance(local_info, dict) and local_info is not self._LOCAL_FAIL:
                 pstate = str(local_info.get("device", {}).get("PowerState", "")).lower()
@@ -209,8 +222,30 @@ class SamsungTVManager:
                     recheck = await self._run_local_command(self.tv.rest_device_info)
                     pstate2 = str((recheck or {}).get("device", {}).get("PowerState", "")).lower() if isinstance(recheck, dict) else ""
                     if pstate2 in ("standby", "off"):
-                        logger.info(f"TV {self.ip} permaneceu em '{pstate2}' após HA turn_on — reforçando com KEY_POWER.")
-                        await self._run_local_command(self.tv.send_key, "KEY_POWER")
+                        # HA media_player.turn_on nem sempre envia WOL na LAN do host; reforça com WOL direto
+                        if self._send_wol():
+                            await asyncio.sleep(2.5)
+                            recheck_wol = await self._run_local_command(self.tv.rest_device_info)
+                            pstate2 = str((recheck_wol or {}).get("device", {}).get("PowerState", "")).lower() if isinstance(recheck_wol, dict) else ""
+                    if pstate2 in ("standby", "off"):
+                        # Cena IR opcional (ex: Central IR/RF da sala) se configurada no .env
+                        ir_power_scene = os.getenv("HOME_ASSISTANT_TV_POWER_SCENE", "").strip()
+                        ha = self._get_ha_manager() if ir_power_scene else None
+                        if ha and ir_power_scene:
+                            logger.info(f"TV {self.ip} permaneceu em '{pstate2}' — acionando cena IR {ir_power_scene}.")
+                            try:
+                                await asyncio.to_thread(ha.turn_on, ir_power_scene)
+                                await asyncio.sleep(2.5)
+                                recheck_ir = await self._run_local_command(self.tv.rest_device_info)
+                                pstate2 = str((recheck_ir or {}).get("device", {}).get("PowerState", "")).lower() if isinstance(recheck_ir, dict) else ""
+                            except Exception as e:
+                                logger.warning(f"Falha ao acionar cena IR {ir_power_scene}: {e}")
+                    if pstate2 in ("standby", "off"):
+                        logger.warning(
+                            f"TV {self.ip} permaneceu em '{pstate2}' após HA turn_on e WOL. "
+                            "Verifique 'Ligar com celular / Controle remoto IP' na TV ou configure HOME_ASSISTANT_TV_POWER_SCENE."
+                        )
+                        return False
             return True
 
         if await self._ensure_smartthings():
@@ -239,15 +274,7 @@ class SamsungTVManager:
                 if res is not self._LOCAL_FAIL:
                     return True
 
-        if self.mac:
-            broadcast = _broadcast_for_ip(self.ip)
-            send_magic_packet(self.mac, ip_address=broadcast)
-            if self.ip:
-                try:
-                    send_magic_packet(self.mac, ip_address=self.ip)
-                except Exception:
-                    pass
-            logger.info(f"Magic packet (WOL) enviado para ligar a TV (broadcast {broadcast}).")
+        if self._send_wol():
             await asyncio.sleep(2.0)
             after_wol = await self._run_local_command(self.tv.rest_device_info)
             if isinstance(after_wol, dict) and after_wol is not self._LOCAL_FAIL:
@@ -449,6 +476,20 @@ class SamsungTVManager:
         (KEY_MUTE, toggle) se o SmartThings não estiver configurado ou falhar
         — nesse caso não há garantia de que o resultado final seja o pedido.
         """
+        if not allow_toggle_fallback:
+            # Em modo auto-mute (ducking), se o HA já indica que a TV está desligada,
+            # aborta imediatamente (~5ms) em vez de esperar timeout de 5s no volume_mute.
+            ha = self._get_ha_manager()
+            entity_id = await self._resolve_ha_media_player()
+            if ha and entity_id:
+                try:
+                    st = await asyncio.to_thread(ha.get_state, entity_id)
+                    if isinstance(st, dict) and str(st.get("state", "")).lower() in ("off", "unavailable", "unknown"):
+                        logger.info(f"TV {entity_id} está '{st.get('state')}' no HA — ignorando auto-mute={mute}.")
+                        return False
+                except Exception:
+                    pass
+
         if await self._ha_call("media_player_mute", mute):
             logger.info(f"Mute={mute} definido via Home Assistant (comando absoluto, sem toggle).")
             return True

@@ -121,6 +121,42 @@ class TestSamsungTVHomeAssistantFallback(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(ok)
         ha_inst.turn_on.assert_called_once_with("media_player.samsung_tv_sala")
 
+    @patch("core.services.samsung_tv.send_magic_packet")
+    @patch("core.services.samsung_tv.asyncio.sleep")
+    @patch("core.services.home_assistant.HomeAssistantManager")
+    async def test_power_on_sends_wol_and_skips_mute_when_tv_off(self, mock_ha_cls, mock_sleep, mock_wol):
+        """Se HA turn_on deixar a TV em standby, power_on reforça com WOL direto;
+        e auto-mute (allow_toggle_fallback=False) deve sair em 5ms se HA disser state=off."""
+        mock_sleep.return_value = None
+        ha_inst = MagicMock()
+        ha_inst.is_configured.return_value = True
+        ha_inst.get_state.return_value = {"state": "off"}
+        mock_ha_cls.return_value = ha_inst
+
+        with patch.dict(os.environ, {"HOME_ASSISTANT_TV_ENTITY": "media_player.samsung_tv_sala"}):
+            tv = SamsungTVManager(
+                ip="192.168.0.2",
+                mac="cc:20:ac:a0:74:b2",
+            )
+            # 1) Auto-mute com TV desligada não chama media_player_mute (evita timeout de 5s)
+            muted = await tv.set_mute(True, allow_toggle_fallback=False)
+            self.assertFalse(muted)
+            ha_inst.media_player_mute.assert_not_called()
+
+            # 2) power_on com HA turn_on em standby dispara WOL e retorna True quando acorda
+            with patch.object(
+                tv,
+                "_run_local_command",
+                side_effect=[
+                    {"device": {"PowerState": "standby"}},
+                    {"device": {"PowerState": "standby"}},
+                    {"device": {"PowerState": "on"}},
+                ],
+            ):
+                ok = await tv.power_on()
+            self.assertTrue(ok)
+            self.assertGreaterEqual(mock_wol.call_count, 2)
+
     @patch("core.services.samsung_tv.requests.get")
     async def test_power_off_skips_toggle_when_already_standby(self, mock_get):
         mock_get.return_value = MagicMock(status_code=401)
