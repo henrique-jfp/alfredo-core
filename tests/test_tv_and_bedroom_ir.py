@@ -37,6 +37,13 @@ def _make_memory_db():
             is_active=True,
         ),
         models.SmartDevice(
+            entity_id="scene.ventilador_3_sala",
+            friendly_name="Ventilador 3 Sala",
+            device_type="fan",
+            room_id="ROOM_LIVING",
+            is_active=True,
+        ),
+        models.SmartDevice(
             entity_id="scene.luz_casal",
             friendly_name="Luz Quarto Casal",
             device_type="light",
@@ -286,8 +293,117 @@ class TestTVAndBedroomRouting(unittest.TestCase):
         mock_ha_exec.assert_called_once()
         mock_tv_exec.assert_called_once()
         tv_args = mock_tv_exec.call_args[0][0]
-        self.assertEqual(tv_args["action"], "power_off")
+        self.assertEqual(tv_args["actions"][0]["action"], "power_off")
         self.assertEqual(tv_args["target_room"], "ROOM_LIVING")
+
+    @patch("core.brain.skills.smart_home_skill._execute_ha_calls", return_value=(2, 0))
+    @patch("core.brain.skills.tv_skill.TVSkill.execute_tool", return_value="Ok!")
+    def test_full_compound_living_room_light_fan_tv_and_netflix(self, mock_tv_exec, mock_ha_exec):
+        """'Liga a luz da sala, ventilador no 3, liga a televisão da sala e abre o netflix'
+        deve ligar luz + ventilador 3 da sala no HA e delegar power_on + open_app(netflix) à TVSkill."""
+        phrase = "Liga a luz da sala, ventilador no 3, liga a televisão da sala e abre o netflix"
+        match = self.router.match(phrase)
+        self.assertIsNotNone(match)
+        tool_name, tool_args, _ = match
+        self.assertEqual(tool_name, "manage_smart_device")
+
+        res = SmartHomeSkill().execute_tool(
+            tool_args,
+            {"db": self.db, "room_id": "ROOM_BEDROOM_MASTER", "source": "whatsapp"},
+        )
+        self.assertEqual(res["status"], "success")
+        jobs = mock_ha_exec.call_args[0][0]
+        entities = {j["entity_id"] for j in jobs}
+        self.assertIn("scene.luz_sala", entities)
+        self.assertIn("scene.ventilador_3_sala", entities)
+
+        mock_tv_exec.assert_called_once()
+        tv_args = mock_tv_exec.call_args[0][0]
+        self.assertEqual(tv_args["target_room"], "ROOM_LIVING")
+        self.assertEqual(
+            tv_args["actions"],
+            [
+                {"action": "power_on", "target_room": "ROOM_LIVING"},
+                {"action": "open_app", "app_name": "netflix"},
+            ],
+        )
+
+    @patch("core.brain.skills.tv_skill.time.sleep")
+    def test_whatsapp_open_netflix_without_room_uses_living_room_samsung_tv(self, _mock_sleep):
+        """No WhatsApp do Henrique (ROOM_BEDROOM_MASTER), 'abrir netflix' deve abrir na Samsung TV
+        da sala e NÃO falhar na TV IR do quarto."""
+        self.db.add(models.TVConfig(room_id="ROOM_LIVING", ip_address="192.168.0.2"))
+        self.db.commit()
+
+        match = self.router.match("abrir netflix")
+        self.assertIsNotNone(match)
+        tool_name, tool_args, _ = match
+        self.assertEqual(tool_name, "manage_tv")
+
+        with patch("core.brain.skills.tv_skill.SamsungTVManager") as mock_tv_cls:
+            inst = MagicMock()
+
+            async def fake_status():
+                return {"device": {"PowerState": "on"}}
+
+            async def fake_open_app(app_id, app_name=""):
+                return True
+
+            inst.get_status.side_effect = fake_status
+            inst.open_app.side_effect = fake_open_app
+            mock_tv_cls.return_value = inst
+
+            res = TVSkill().execute_tool(
+                tool_args,
+                {"db": self.db, "room_id": "ROOM_BEDROOM_MASTER", "source": "whatsapp"},
+            )
+            self.assertEqual(res, "Ok!")
+            inst.open_app.assert_called_once()
+            self.assertEqual(inst.open_app.call_args.kwargs["app_name"], "netflix")
+
+    @patch("core.brain.skills.tv_skill.time.sleep")
+    def test_power_on_from_standby_waits_before_open_app(self, mock_sleep):
+        """'ligar a televisão da sala e abrir netflix' com TV em standby deve aguardar
+        PowerState mudar para 'on' antes de chamar open_app."""
+        self.db.add(models.TVConfig(room_id="ROOM_LIVING", ip_address="192.168.0.2"))
+        self.db.commit()
+
+        match = self.router.match("ligar a televisão da sala e abrir netflix")
+        self.assertIsNotNone(match)
+        tool_name, tool_args, _ = match
+        self.assertEqual(tool_name, "manage_tv")
+
+        statuses = iter([
+            {"device": {"PowerState": "standby"}},
+            {"device": {"PowerState": "standby"}},
+            {"device": {"PowerState": "on"}},
+        ])
+
+        with patch("core.brain.skills.tv_skill.SamsungTVManager") as mock_tv_cls:
+            inst = MagicMock()
+
+            async def fake_status():
+                return next(statuses)
+
+            async def fake_power_on():
+                return True
+
+            async def fake_open_app(app_id, app_name=""):
+                return True
+
+            inst.get_status.side_effect = fake_status
+            inst.power_on.side_effect = fake_power_on
+            inst.open_app.side_effect = fake_open_app
+            mock_tv_cls.return_value = inst
+
+            res = TVSkill().execute_tool(
+                tool_args,
+                {"db": self.db, "room_id": "ROOM_BEDROOM_MASTER", "source": "whatsapp"},
+            )
+            self.assertEqual(res, "Ok!")
+            inst.power_on.assert_called_once()
+            inst.open_app.assert_called_once()
+            self.assertGreaterEqual(mock_sleep.call_count, 2)
 
 
 if __name__ == "__main__":

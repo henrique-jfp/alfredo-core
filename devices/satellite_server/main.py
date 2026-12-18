@@ -322,6 +322,15 @@ def _handle_light(text: str) -> bool:
     if not _has_any(text, WORD_LIGHT):
         log.debug("[DIAG] _handle_light: texto '%s' não contém palavra de luz", text)
         return False
+    # Não interceptar comandos compostos (ex: "liga a luz da sala, ventilador no 3, liga a tv e abre o netflix")
+    compound_words = {
+        "ventilador", "ventiladores", "ventilacao", "exaustao",
+        "tv", "televisao", "netflix", "youtube", "prime", "spotify",
+        "globoplay", "disney", "hbo", "paramount", "claro", "musica",
+    }
+    if _has_any(text, compound_words):
+        log.info("⏭️ [OFFLINE] Comando composto com luz detectado em '%s' — delegando ao servidor", text)
+        return False
     if _has_any(text, ACTION_SYNONYMS_ON):
         service = "turn_on"
         log.debug("[DIAG] _handle_light: ação LIGAR detectada em '%s'", text)
@@ -1302,7 +1311,11 @@ def _process_recording_chunk(bytes_data: bytes) -> None:
             partial = res.get("partial", "")
             if partial:
                 log.info("🧠 [VOSK] Parcial: '%s'", partial)
-                if _check_offline_command(partial):
+                # NÃO dispara comandos offline em parciais: evita cortar frases compostas
+                # ("liga a luz da sala, ventilador no 3, liga a tv e abre o netflix") no meio
+                # e evita erros de parcial como "desligar" -> "de ligar".
+                if _is_emergency_stop(partial):
+                    log.info("🛑 Comando de emergência (parcial) detectado! Abortando.")
                     _finish_recording(cancel=True)
                     return
 

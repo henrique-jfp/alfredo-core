@@ -105,6 +105,28 @@ _WORDS_SWITCH = frozenset({"tomada", "tomadas", "interruptor"})
 _WORDS_ALL = frozenset({"tudo", "todas", "todos"})
 _WORDS_TV = frozenset({"tv", "televisao", "televisão"})
 
+# Apps de TV suportados em comandos compostos ("liga a luz da sala, liga a tv e abre o netflix")
+_TV_APPS: list[tuple[str, str]] = [
+    ("claro tv+", "claro tv+"),
+    ("claro tv", "claro tv+"),
+    ("amazon prime", "prime video"),
+    ("prime video", "prime video"),
+    ("apple tv", "apple tv"),
+    ("hbo max", "hbo max"),
+    ("disney plus", "disney"),
+    ("disney+", "disney"),
+    ("paramount+", "paramount"),
+    ("paramount", "paramount"),
+    ("globoplay", "globoplay"),
+    ("netflix", "netflix"),
+    ("youtube", "youtube"),
+    ("spotify", "spotify"),
+    ("disney", "disney"),
+    ("prime", "prime"),
+    ("hbo", "hbo"),
+]
+_ACTIONS_OPEN_APP = frozenset({"abre", "abri", "abrir", "abra", "coloca", "colocar", "coloque", "bota", "bote", "botar", "poe", "ponha", "por"})
+
 # Mapa de velocidades faladas → número (1-6)
 _SPEED_WORDS = {
     "1": "1", "um": "1", "uma": "1", "baixa": "1", "minima": "1", "minimo": "1",
@@ -264,6 +286,14 @@ def _extract_room(text: str) -> tuple[str, str] | None:
         for name in names:
             if _has_word(text, name):
                 return room_id, prefix
+    return None
+
+
+def _extract_tv_app(text: str) -> str | None:
+    """Extrai nome de app de TV mencionado na frase (ex: netflix, youtube, prime video)."""
+    for phrase, canonical in _TV_APPS:
+        if _has_word(text, phrase):
+            return canonical
     return None
 
 
@@ -620,17 +650,23 @@ def _parse_smart_home(text: str) -> list[dict] | None:
     if has_switch:
         _add_cmd(device_type="switch")
         
-    # 7. TV (IR ou combinada com outros dispositivos smart home)
+    # 7. TV (IR ou combinada com outros dispositivos smart home + app opcional)
+    tv_app = _extract_tv_app(text) if (has_tv or (commands and _has_any(text, _ACTIONS_OPEN_APP))) else None
     if has_tv:
+        extra_tv = {"app_name": tv_app} if (tv_app and not is_off) else {}
         if scene_prefix in ["casal", "quarto_laura", "escritorio"]:
-            _add_cmd(device_type="tv")
+            _add_cmd(device_type="tv", **extra_tv)
         elif commands:
-            # Comando composto ("liga a luz, ventilador e a televisão" ou "desliga a luz da sala e a TV"):
-            # inclui TV no lote — SmartHomeSkill resolve via cena IR se existir no cômodo,
-            # ou delega para TVSkill (Samsung) se for a sala!
-            _add_cmd(device_type="tv")
+            # Comando composto ("liga a luz da sala, ventilador no 3, liga a tv e abre o netflix"):
+            # inclui TV (e app, se houver) no lote — SmartHomeSkill resolve via cena IR se existir
+            # no cômodo, ou delega para TVSkill (Samsung) com power_on + open_app!
+            _add_cmd(device_type="tv", **extra_tv)
         else:
             return None  # TV isolada sem cômodo IR explícito → TVSkill resolve pelo contexto (sala ou quarto)
+    elif tv_app and commands and not is_off:
+        # Comando composto sem mencionar a palavra "tv" explicitamente
+        # (ex: "liga a luz da sala e abre o netflix")
+        _add_cmd(device_type="tv", action="open_app", app_name=tv_app)
 
     if commands:
         return commands

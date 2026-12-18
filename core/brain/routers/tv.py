@@ -3,7 +3,7 @@ from core.brain.semantic_router import Route, _and, _not
 
 _TV = "tv|televisao"
 _CHANNEL_NAMES = "globo|sbt|record|band|redetv|cultura|sportv|globonews|gnt|multishow|premiere|combate"
-_APPS = "netflix|youtube|spotify|prime|globoplay|disney|hbo|apple tv|claro tv\\+|claro tv|claro"
+_APPS = "claro tv\\+|claro tv|amazon prime|prime video|apple tv|hbo max|disney plus|disney\\+|paramount\\+|paramount|netflix|youtube|spotify|prime|globoplay|disney|hbo|claro"
 
 # ── Extração de cômodo para comandos de TV ──────────────────────────────
 # Resolve "da sala", "do quarto", "do escritório" etc. O mesmo padrão
@@ -69,6 +69,22 @@ def _parse_tv_power(text: str) -> list[dict] | None:
     if room:
         args["target_room"] = room
 
+    return [args]
+
+
+def _parse_tv_open_app(text: str) -> list[dict] | None:
+    """Custom parser para abrir apps na TV (extrai app_name e target_room opcional)."""
+    if _has_word(text, "canal"):
+        return None
+    if not _has_any(text, "abre|abri|abrir|abra|coloca|colocar|coloque|bota|botar|poe|por"):
+        return None
+    m = re.search(rf"\b(?P<app_name>{_APPS})\b", text)
+    if not m:
+        return None
+    args = {"action": "open_app", "app_name": m.group("app_name").strip().lower()}
+    room = _extract_room(text)
+    if room:
+        args["target_room"] = room
     return [args]
 
 
@@ -139,9 +155,14 @@ ROUTES = [
     Route(_and("chama|chamar|abre|abrir|ativa|ativar", "bixby|assistente da tv|alexa da tv"),
           "manage_tv", {"action": "send_key", "key_code": "KEY_BT_VOICE"}, None, True),
 
-    Route(r"(?=.*\b(?:abre|abri|abrir|coloca|colocar)\b)"
-          rf"(?=.*\b(?P<app_name>{_APPS})\b)" + _not("canal"),
-          "manage_tv", {"action": "open_app"}, None, True),
+    Route(
+        r".*",
+        "manage_tv",
+        {},
+        None,
+        True,
+        custom_parser=_parse_tv_open_app,
+    ),
 
     # ---- REPRODUÇÃO ----
     Route(r"(?=.*\b(?:play|toca|tocar|reproduz|reproduzir)\b)"

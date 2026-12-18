@@ -242,6 +242,10 @@ KNOWN_APP_IDS = {
     "hbo": "3202301029760,3201807016597,3201601007230",
     "max": "3202301029760,3201807016597,3201601007230",
     "apple tv": "3201807016597",
+    "paramount": "3201710014981",
+    "paramount+": "3201710014981",
+    "disney plus": "3201901017640",
+    "disney+": "3201901017640",
 }
 
 
@@ -391,8 +395,13 @@ class TVSkill:
             config = _find_tv_config_ordered(db, [room_id])
 
         # Se o cômodo alvo não tem TV Samsung configurada, mas tem uma TV IR/RF em smart_devices,
-        # delega automaticamente para o SmartHomeSkill (ex: TV do quarto do casal)
-        if not config and canonical_room_id:
+        # delega automaticamente para o SmartHomeSkill (ex: TV do quarto do casal) — EXCETO quando
+        # o usuário não especificou o quarto e pediu uma ação exclusiva de Smart TV (ex: "abre a netflix"
+        # pelo WhatsApp, que deve abrir na Samsung TV da sala em vez de falhar na TV IR do quarto).
+        has_smart_tv_only_action = any(
+            op.get("action") not in ("power_on", "power_off") for op in actions
+        )
+        if not config and canonical_room_id and (target_room or not has_smart_tv_only_action):
             ir_tv = db.query(models.SmartDevice).filter(
                 models.SmartDevice.room_id == canonical_room_id,
                 models.SmartDevice.device_type == "tv",
@@ -436,8 +445,8 @@ class TVSkill:
             volume = op.get("volume")
 
             if action == "power_on":
-                # Sempre tenta power_on absoluto (SmartThings -> Home Assistant -> WOL),
-                # mesmo que a porta 8001 da TV reporte PowerState='on' em standby.
+                was_on = is_on
+                # Sempre tenta power_on (SmartThings -> HA explícito -> KEY_POWER em standby -> WOL)
                 powered_on = _run_async(tv.power_on())
                 if not powered_on:
                     if not is_offline and not is_on:
@@ -449,15 +458,15 @@ class TVSkill:
                 else:
                     is_on = True
 
-                    # Se há mais comandos na fila (ex: abrir app) e a TV estava desligada,
-                    # aguarda o Tizen iniciar a rede WebSocket
-                    if idx < len(actions) - 1 and is_offline:
-                        # Em TVs Samsung, a rede pode demorar até 25s após ligar.
-                        for _ in range(25):
+                    # Se há mais comandos na fila (ex: abrir Netflix) e a TV estava desligada ou em standby,
+                    # aguarda o Tizen sair de standby/offline e ficar com PowerState='on' antes do open_app.
+                    if idx < len(actions) - 1 and (is_offline or not was_on):
+                        for _ in range(20):
                             time.sleep(1)
                             check = _run_async(tv.get_status())
-                            if check.get("status") != "offline":
-                                time.sleep(3)  # Dá mais 3s pra estabilizar APIs
+                            chk_power = str(check.get("device", {}).get("PowerState", "")).lower()
+                            if check.get("status") != "offline" and chk_power == "on":
+                                time.sleep(3)  # Dá mais 3s pra estabilizar APIs/Tizen
                                 break
 
             elif action == "power_off":

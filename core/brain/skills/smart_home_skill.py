@@ -350,12 +350,24 @@ class SmartHomeSkill:
 
             if not devices:
                 # Se pediu TV e o cômodo não tem cena IR no smart_devices (ex: TV Samsung da sala
-                # em comando composto "desliga a luz da sala e a televisão"), delega para TVSkill.
-                if device_type == "tv" and action in ("turn_on", "turn_off"):
-                    tv_delegations.append({
-                        "action": "power_on" if action == "turn_on" else "power_off",
-                        "target_room": resolved_room_id,
-                    })
+                # em comando composto "liga a luz da sala, ventilador no 3, liga a TV e abre o netflix"),
+                # delega para TVSkill (incluindo open_app em sequência quando houver app_name).
+                if device_type == "tv" and action in ("turn_on", "turn_off", "open_app"):
+                    app_name = cmd.get("app_name")
+                    tv_actions = []
+                    if action == "turn_on":
+                        tv_actions.append({"action": "power_on", "target_room": resolved_room_id})
+                        if app_name:
+                            tv_actions.append({"action": "open_app", "app_name": app_name})
+                    elif action == "turn_off":
+                        tv_actions.append({"action": "power_off", "target_room": resolved_room_id})
+                    elif action == "open_app" and app_name:
+                        tv_actions.append({"action": "open_app", "app_name": app_name, "target_room": resolved_room_id})
+                    if tv_actions:
+                        tv_delegations.append({
+                            "actions": tv_actions,
+                            "target_room": resolved_room_id,
+                        })
                     continue
                 logger.warning(f"Nenhum dispositivo encontrado: room={resolved_room_id}, type={device_type}, name={device_name}")
                 continue
@@ -415,31 +427,45 @@ class SmartHomeSkill:
                 "status": "not_found",
             }
 
-        # Executa delegações para TV Samsung (ex: comando composto na sala)
-        tv_warnings = []
-        if tv_delegations:
+        def _run_tv_delegations(sync_ctx: dict) -> list[str]:
             from core.brain.skills.tv_skill import TVSkill
             tv_skill = TVSkill()
+            warns = []
             for tv_cmd in tv_delegations:
                 try:
-                    tv_res = tv_skill.execute_tool(tv_cmd, context)
+                    tv_res = tv_skill.execute_tool(tv_cmd, sync_ctx)
                     if isinstance(tv_res, str) and not tv_res.lower().startswith("ok"):
-                        tv_warnings.append(tv_res)
+                        warns.append(tv_res)
                 except Exception as e:
                     logger.error(f"SmartHome: erro delegando TV para TVSkill: {e}")
-                    tv_warnings.append("Não consegui acionar a TV.")
+                    warns.append("Não consegui acionar a TV.")
+            return warns
 
         if not jobs:
-            if tv_warnings:
-                return {"direct_response": " ".join(tv_warnings), "status": "error"}
-            return {"direct_response": "Ok.", "status": "success"}
+            # Só há delegação de TV (ex: "abre o netflix" roteado via smart_home)
+            if context.get("source") == "whatsapp":
+                tv_warnings = _run_tv_delegations(context)
+                if tv_warnings:
+                    return {"direct_response": " ".join(tv_warnings), "status": "error"}
+                return {"direct_response": "Ok.", "status": "success"}
+            def _bg_only_tv(ctx_copy=dict(context)):
+                from core.brain.memory.database import SessionLocal
+                bg_db = SessionLocal()
+                try:
+                    ctx_copy["db"] = bg_db
+                    _run_tv_delegations(ctx_copy)
+                finally:
+                    bg_db.close()
+            threading.Thread(target=_bg_only_tv, daemon=True).start()
+            return {"direct_response": "Ok."}
 
         logger.info(f"SmartHome: despachando {len(jobs)} job(s): "
                      f"{[j['entity_id'] for j in jobs]}")
 
-        # No WhatsApp, executa de forma síncrona para confirmar se o Home Assistant realmente executou
+        # No WhatsApp, executa HA primeiro e TV em seguida de forma síncrona para confirmar
         if context.get("source") == "whatsapp":
             ok_count, fail_count = _execute_ha_calls(jobs)
+            tv_warnings = _run_tv_delegations(context) if tv_delegations else []
             if ok_count == 0 and fail_count > 0:
                 return {
                     "direct_response": "Não consegui acionar o dispositivo no Home Assistant agora. Tente novamente em instantes.",
@@ -454,11 +480,19 @@ class SmartHomeSkill:
                 return {"direct_response": "Ok, mas com aviso na TV: " + " ".join(tv_warnings), "status": "partial"}
             return {"direct_response": "Ok.", "status": "success"}
 
-        # ── No satélite de voz, dispara em background (não bloqueia o TTS!) ──
+        # ── No satélite de voz, dispara HA e TV em background (não bloqueia o TTS!) ──
         threading.Thread(target=_execute_ha_calls, args=(jobs,), daemon=True).start()
+        if tv_delegations:
+            def _bg_tv_after_ha(ctx_copy=dict(context)):
+                from core.brain.memory.database import SessionLocal
+                bg_db = SessionLocal()
+                try:
+                    ctx_copy["db"] = bg_db
+                    _run_tv_delegations(ctx_copy)
+                finally:
+                    bg_db.close()
+            threading.Thread(target=_bg_tv_after_ha, daemon=True).start()
 
-        if tv_warnings:
-            return {"direct_response": "Ok, mas com aviso na TV: " + " ".join(tv_warnings)}
         return {"direct_response": "Ok."}
 
 
