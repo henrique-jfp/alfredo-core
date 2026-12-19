@@ -569,9 +569,21 @@ def _parse_single_clause(
     )
 
     if not has_any_device and not has_all:
-        # Exceção: "desliga a sala" / "desliga o escritorio"
+        # Exceção: "desliga a sala" / "desliga o escritorio" — somente se a cláusula
+        # não contiver palavras substantivas desconhecidas (evita confundir typos como
+        # "o vendedor da sala" ou dispositivos não mapeados com master-off do cômodo!)
         if is_off and room_id:
-            pass
+            rem = text
+            for names, _rid, _pref in _ROOM_MAP:
+                for n in sorted(names, key=len, reverse=True):
+                    rem = re.sub(rf"\b{re.escape(n)}\b", " ", rem)
+            rem_tokens = [
+                tok for tok in rem.split()
+                if tok not in _ACTIONS_OFF
+                and tok not in {"o", "a", "os", "as", "do", "da", "dos", "das", "de", "no", "na", "nos", "nas", "em", "por", "favor"}
+            ]
+            if rem_tokens:
+                return None
         else:
             return None  # Nenhum dispositivo mencionado → não é smart home
 
