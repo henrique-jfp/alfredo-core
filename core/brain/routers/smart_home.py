@@ -139,7 +139,7 @@ _SPEED_WORDS = {
     "3": "3", "tres": "3", "media": "3", "medio": "3",
     "4": "4", "quatro": "4",
     "5": "5", "cinco": "5", "alta": "5", "alto": "5",
-    "6": "6", "seis": "6", "maxima": "6", "maximo": "6", "turbo": "6",
+    "6": "6", "seis": "6", "sexto": "6", "maxima": "6", "maximo": "6", "turbo": "6",
 }
 
 # Mapa de temperatura de cor (branco quente / neutro / frio) → Kelvin
@@ -433,50 +433,52 @@ def _extract_brightness(text: str, allow_qualitative: bool = True) -> int | None
 # PARSER PRINCIPAL
 # ═══════════════════════════════════════════════════════════════════════════
 
-def _parse_smart_home(text: str) -> list[dict] | None:
-    """
-    Parser customizado para comandos de dispositivos inteligentes.
-    Retorna uma lista de dicts de argumentos para a tool manage_smart_device,
-    ou None se não for um comando de smart home.
+def _find_rooms_in_text(text: str) -> set[str]:
+    """Retorna o conjunto de room_ids distintos mencionados no texto normalizado."""
+    found_rooms: set[str] = set()
+    remaining = text
+    for names, r_id, _pref in _ROOM_MAP:
+        for name in sorted(names, key=len, reverse=True):
+            if _has_word(remaining, name):
+                found_rooms.add(r_id)
+                remaining = re.sub(rf"\b{re.escape(name)}\b", " ", remaining)
+                break
+    return found_rooms
 
-    Suporta:
-      - Luz: "liga a luz", "apaga a luz do quarto da laura"
-      - Luz inteligente (escritório): cor, temperatura (quente/neutra/fria),
-        porcentagem de força/brilho e combinações ("luz quente 40%", "azul 60% no escritório")
-      - Ventilador velocidade: "coloca ventilador no 3", "ventilador 3 da sala"
-      - Ventilador genérico: "liga o ventilador", "desliga o ventilador"
-      - Ventilação/Exaustão: "liga a ventilacao", "exaustao do quarto"
-      - Desligar tudo: "desliga tudo da sala", "apaga tudo"
-      - Múltiplos dispositivos: "liga a luz e o ventilador da sala"
-    """
-    text = normalize(text)
 
-    # Remove prefixos de wake-word ("alexa", "alex", "alfredo", etc.)
-    text = re.sub(r"^(alexa?|alfredo?|ok google|hey google|ei google)\b[,.]?\s*", "", text)
+def _split_smart_home_clauses(text: str) -> list[str]:
+    """Divide uma frase composta em cláusulas menores por ',', ';' e ' e ',
+    preservando expressões compostas como 'vinte e cinco'."""
+    protected = re.sub(r"\bvinte\s+e\s+cinco\b", "vinte_e_cinco", text)
+    raw_parts = re.split(r"\s*(?:,|;|\be\b)\s*", protected)
+    clauses: list[str] = []
+    for part in raw_parts:
+        clean = part.replace("vinte_e_cinco", "vinte e cinco").strip()
+        # Remove conectivos soltos no início ("tambem", "depois", "entao")
+        clean = re.sub(r"^(?:tambem|depois|entao|ja|ai)\b\s*", "", clean).strip()
+        if clean:
+            clauses.append(clean)
+    return clauses
 
-    # Nunca roubar comandos de lista (ex.: "criar lista e adicionar ventilador de lâmpada")
-    if _has_any(text, _WORDS_LIST_GUARD):
+
+def _parse_single_clause(
+    text: str,
+    inherited_action: str | None = None,
+    inherited_room: tuple[str, str] | None = None,
+    allow_standalone_tv: bool = False,
+) -> list[dict] | None:
+    """Interpreta uma única cláusula de casa inteligente (1 cômodo, 1 ação base)."""
+    if not text:
         return None
 
-    # Verifica complexidade: se tem vários cômodos na mesma frase, delega pro LLM.
-    # _ROOM_MAP já está ordenado do nome mais longo para o mais curto, então removemos
-    # os spans já casados para evitar que "quarto da laura" também case "quarto"
-    # (ROOM_BEDROOM_MASTER) ou que "sala de jantar" também case "sala".
-    found_rooms = set()
-    remaining_for_rooms = text
-    for names, r_id, pref in _ROOM_MAP:
-        for name in sorted(names, key=len, reverse=True):
-            if _has_word(remaining_for_rooms, name):
-                found_rooms.add(r_id)
-                remaining_for_rooms = re.sub(rf"\b{re.escape(name)}\b", " ", remaining_for_rooms)
-                break
-    if len(found_rooms) > 1:
-        return None  # Múltiplos cômodos → LLM
-
-    # Detecta cômodo principal
+    # Detecta cômodo explícito na cláusula (ou herda da cláusula vizinha)
     room_info = _extract_room(text)
-    room_id = room_info[0] if room_info else None
-    scene_prefix = room_info[1] if room_info else None
+    if room_info:
+        room_id, scene_prefix = room_info
+    elif inherited_room:
+        room_id, scene_prefix = inherited_room
+    else:
+        room_id, scene_prefix = None, None
 
     # Detecta dispositivos e atributos de luz mencionados
     has_light = _has_any(text, _WORDS_LIGHT)
@@ -524,19 +526,35 @@ def _parse_smart_home(text: str) -> list[dict] | None:
         if has_light or has_brightness_word or has_color_word or has_advanced_light or has_fan:
             is_on = True
 
-    # Se tem comandos mistos (ex: "liga a luz e desliga a tv"), delega pro LLM
+    # Ações conflitantes dentro da mesma cláusula simples → aborta
     if (is_on and is_off) or (is_on and is_toggle) or (is_off and is_toggle):
-        return None  # Ações conflitantes → LLM
+        return None
 
     if not is_on and not is_off and not is_toggle:
         # Exceções sem verbo: "ventilador 3", "luz vermelha", "luz quente 50%", "escritório azul 30%"
         speed_implicit = _extract_speed(text) if has_fan else None
         if speed_implicit or (has_advanced_light and has_explicit_light_context):
-            is_on = True  # Tratar como ação implícita de ligar/ajustar
+            is_on = True
+        elif inherited_action == "turn_off":
+            is_off = True
+        elif inherited_action == "turn_on":
+            is_on = True
+        elif inherited_action == "toggle":
+            is_toggle = True
         else:
             return None  # Sem ação detectada → não é comando smart home
 
-    # Se nenhum dispositivo específico foi mencionado, permite também comandos diretos de cor/temp/brilho
+    # Detecta app de TV / canal Globo na cláusula (permite cláusula isolada tipo "abre o netflix")
+    tv_app = _extract_tv_app(text)
+    has_antenna_globo = (
+        _has_word(text, "globo")
+        and not _has_word(text, "claro")
+        and not _has_word(text, "globoplay")
+        and not _has_word(text, "globo play")
+        and not _has_word(text, "globonews")
+        and not _has_word(text, "globo news")
+    )
+
     has_any_device = (
         has_light
         or has_fan
@@ -547,6 +565,7 @@ def _parse_smart_home(text: str) -> list[dict] | None:
         or has_advanced_light
         or has_brightness_word
         or has_color_word
+        or (allow_standalone_tv and (tv_app is not None or has_antenna_globo))
     )
 
     if not has_any_device and not has_all:
@@ -589,7 +608,6 @@ def _parse_smart_home(text: str) -> list[dict] | None:
     # 2. Ventilação
     if has_ventilation:
         _add_cmd(device_type="ventilation")
-        # Se TAMBÉM tem outros dispositivos, continua montando
         if not has_light and not has_fan and not has_exhaust:
             return commands
 
@@ -615,7 +633,6 @@ def _parse_smart_home(text: str) -> list[dict] | None:
         if is_off and not has_advanced_light:
             _add_cmd(device_type="light", action="turn_off")
         elif color_temp is not None:
-            # Temperatura de cor (quente/neutra/fria/branca) sempre vai para a lâmpada inteligente do escritório
             extra = {"color_temp": color_temp}
             if brightness is not None:
                 extra["brightness"] = brightness
@@ -627,7 +644,6 @@ def _parse_smart_home(text: str) -> list[dict] | None:
                 **extra,
             )
         elif color_rgb is not None:
-            # Cor RGB sempre vai para a lâmpada inteligente do escritório
             extra = {"color": color_rgb}
             if brightness is not None:
                 extra["brightness"] = brightness
@@ -639,7 +655,6 @@ def _parse_smart_home(text: str) -> list[dict] | None:
                 **extra,
             )
         elif brightness is not None:
-            # Porcentagem de força / brilho sempre vai para a lâmpada inteligente do escritório
             _add_cmd(
                 device_type="light",
                 action="set_brightness",
@@ -648,50 +663,130 @@ def _parse_smart_home(text: str) -> list[dict] | None:
                 brightness=brightness,
             )
         elif has_light:
-            # Liga/desliga/alterna normal
             _add_cmd(device_type="light")
 
     # 6. Tomada
     if has_switch:
         _add_cmd(device_type="switch")
-        
+
     # 7. TV (IR ou combinada com outros dispositivos smart home + app/canal antena opcional)
-    tv_app = _extract_tv_app(text) if (has_tv or (commands and _has_any(text, _ACTIONS_OPEN_APP))) else None
-    has_antenna_globo = (
-        _has_word(text, "globo")
-        and not _has_word(text, "claro")
-        and not _has_word(text, "globoplay")
-        and not _has_word(text, "globo play")
-        and not _has_word(text, "globonews")
-        and not _has_word(text, "globo news")
-    )
+    effective_tv_app = tv_app if (has_tv or ((commands or allow_standalone_tv) and _has_any(text, _ACTIONS_OPEN_APP))) else None
     if has_tv:
         extra_tv = {}
-        if tv_app and not is_off:
-            extra_tv["app_name"] = tv_app
+        if effective_tv_app and not is_off:
+            extra_tv["app_name"] = effective_tv_app
         elif has_antenna_globo and not is_off:
             extra_tv["channel_name"] = "globo"
-        if scene_prefix in ["casal", "quarto_laura", "escritorio"]:
-            _add_cmd(device_type="tv", **extra_tv)
-        elif commands:
-            # Comando composto ("liga a luz da sala, ventilador no 3, liga a tv e abre o netflix/globo"):
-            # inclui TV (e app/canal, se houver) no lote — SmartHomeSkill resolve via cena IR se existir
-            # no cômodo, ou delega para TVSkill (Samsung) com power_on + open_app/channel_name!
+        if scene_prefix in ["casal", "quarto_laura", "escritorio"] or commands or allow_standalone_tv:
             _add_cmd(device_type="tv", **extra_tv)
         else:
-            return None  # TV isolada sem cômodo IR explícito → TVSkill resolve pelo contexto (sala ou quarto)
-    elif tv_app and commands and not is_off:
-        # Comando composto sem mencionar a palavra "tv" explicitamente
-        # (ex: "liga a luz da sala e abre o netflix")
-        _add_cmd(device_type="tv", action="open_app", app_name=tv_app)
-    elif has_antenna_globo and commands and not is_off and _has_any(text, _ACTIONS_OPEN_APP):
-        # Comando composto sem mencionar "tv" (ex: "liga a luz da sala e coloca na globo")
+            return None  # TV isolada sem cômodo IR explícito → TVSkill resolve pelo contexto
+    elif effective_tv_app and (commands or allow_standalone_tv) and not is_off:
+        _add_cmd(device_type="tv", action="open_app", app_name=effective_tv_app)
+    elif has_antenna_globo and (commands or allow_standalone_tv) and not is_off and _has_any(text, _ACTIONS_OPEN_APP):
         _add_cmd(device_type="tv", action="channel_name", channel_name="globo")
 
     if commands:
         return commands
 
     return None
+
+
+def _parse_smart_home(text: str) -> list[dict] | None:
+    """
+    Parser customizado para comandos de dispositivos inteligentes.
+    Retorna uma lista de dicts de argumentos para a tool manage_smart_device,
+    ou None se não for um comando de smart home.
+
+    Suporta:
+      - Luz, ventilador (1-6), ventilação/exaustão, tomadas, TV combinada
+      - Múltiplos dispositivos no mesmo cômodo ("liga a luz e o ventilador da sala")
+      - Múltiplos cômodos e/ou ações distintas na mesma frase:
+        "desliga a luz do quarto do casal e o ventilador da sala"
+        "desliga a luz da sala, a televisão da sala e o ventilador do quarto do casal"
+        "desliga a luz do quarto do casal e coloca o ventilador no 6"
+    """
+    text = normalize(text)
+
+    # Remove prefixos de wake-word ("alexa", "alex", "alfredo", etc.)
+    text = re.sub(r"^(alexa?|alfredo?|ok google|hey google|ei google)\b[,.]?\s*", "", text)
+
+    # Nunca roubar comandos de lista (ex.: "criar lista e adicionar ventilador de lâmpada")
+    if _has_any(text, _WORDS_LIST_GUARD):
+        return None
+
+    found_rooms = _find_rooms_in_text(text)
+    has_on = _has_any(text, _ACTIONS_ON) or _has_any(text, _ACTIONS_ADJUST)
+    has_off = _has_any(text, _ACTIONS_OFF)
+    has_toggle = _has_any(text, _ACTIONS_TOGGLE)
+    has_conflicting_actions = sum([bool(has_on), bool(has_off), bool(has_toggle)]) > 1
+
+    # Caso simples (1 cômodo ou nenhum, sem ações conflitantes)
+    if len(found_rooms) <= 1 and not has_conflicting_actions:
+        return _parse_single_clause(text)
+
+    # Caso multi-cômodo ou multi-ação: divide em cláusulas independentes com herança
+    clauses = _split_smart_home_clauses(text)
+    if len(clauses) < 2:
+        return None
+
+    # Pré-extrai cômodo e verbo explícito de cada cláusula (permite herdar para frente ou para trás)
+    clause_rooms = [_extract_room(c) for c in clauses]
+    clause_explicit_actions: list[str | None] = []
+    for c in clauses:
+        if _has_any(c, _ACTIONS_TOGGLE):
+            clause_explicit_actions.append("toggle")
+        elif _has_any(c, _ACTIONS_OFF):
+            clause_explicit_actions.append("turn_off")
+        elif _has_any(c, _ACTIONS_ON) or _has_any(c, _ACTIONS_ADJUST):
+            clause_explicit_actions.append("turn_on")
+        else:
+            clause_explicit_actions.append(None)
+
+    all_commands: list[dict] = []
+    last_action: str | None = None
+    last_room: tuple[str, str] | None = None
+
+    for idx, clause in enumerate(clauses):
+        # Se a cláusula ainda tem mais de 1 cômodo mesmo após split, delega ao LLM
+        if len(_find_rooms_in_text(clause)) > 1:
+            return None
+
+        explicit_act = clause_explicit_actions[idx]
+        if explicit_act:
+            last_action = explicit_act
+
+        explicit_room = clause_rooms[idx]
+        effective_room = explicit_room
+        if effective_room is None:
+            # Se a próxima cláusula NÃO tem verbo próprio mas tem cômodo (ex: "desliga a luz e a tv da sala"),
+            # herda o cômodo dela para trás; senão herda o último cômodo conhecido.
+            if (
+                idx + 1 < len(clauses)
+                and clause_explicit_actions[idx + 1] is None
+                and clause_rooms[idx + 1] is not None
+            ):
+                effective_room = clause_rooms[idx + 1]
+            else:
+                effective_room = last_room
+
+        parsed = _parse_single_clause(
+            clause,
+            inherited_action=last_action,
+            inherited_room=effective_room,
+            allow_standalone_tv=True,
+        )
+        if not parsed:
+            # Se qualquer cláusula não for smart home (ex: timer, erro de digitação como "vendedor"),
+            # devolve None para o Gemini resolver a frase inteira com segurança.
+            return None
+
+        if explicit_room:
+            last_room = explicit_room
+
+        all_commands.extend(parsed)
+
+    return all_commands if all_commands else None
 
 
 # ═══════════════════════════════════════════════════════════════════════════

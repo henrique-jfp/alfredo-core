@@ -54,21 +54,32 @@ class HomeAssistantManager:
 
     # ── helpers internos ──────────────────────────────────────────────
 
-    def _request(self, method: str, path: str, json_body: dict | None = None):
-        """Executa uma requisição REST síncrona com timeout de 5s."""
+    def _request(
+        self,
+        method: str,
+        path: str,
+        json_body: dict | None = None,
+        timeout: float | None = None,
+    ):
+        """Executa uma requisição REST síncrona.
+        POST em /api/services/ usa timeout de 10s (cenas Tuya Cloud/IR podem levar 5-7s no ACK);
+        consultas GET mantêm timeout curto de 5s."""
         url = f"{self.base_url}{path}"
+        eff_timeout = timeout
+        if eff_timeout is None:
+            eff_timeout = 10 if (method.upper() == "POST" and "/api/services/" in path) else 5
         try:
             resp = requests.request(
                 method=method,
                 url=url,
                 headers=self._headers,
                 json=json_body,
-                timeout=5,
+                timeout=eff_timeout,
             )
             resp.raise_for_status()
             return resp.json() if resp.text else {}
         except requests.Timeout:
-            logger.error(f"Timeout ao acessar Home Assistant: {method} {path}")
+            logger.error(f"Timeout ({eff_timeout}s) ao acessar Home Assistant: {method} {path}")
             raise
         except requests.RequestException as e:
             logger.error(f"Erro na requisição Home Assistant ({method} {path}): {e}")

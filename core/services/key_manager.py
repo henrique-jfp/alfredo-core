@@ -57,10 +57,45 @@ _gemini_idx = 0
 _groq_idx = 0
 _gemini_cooldown: dict = {}   # key -> timestamp until which it's blocked
 _groq_cooldown: dict = {}     # key -> timestamp until which it's blocked
+_gemini_disabled: set = set() # chaves Gemini com erro permanente de auth (401/403/ACCOUNT_STATE_INVALID)
 _gemini_total_requests = 0
 _groq_total_requests = 0
 _lock = threading.Lock()
 COOLDOWN_SECONDS = 60  # Tempo padrão de cooldown após 429
+
+
+def is_gemini_auth_error(err: object) -> bool:
+    """Detecta erros permanentes de autenticação/conta na chave Gemini (401/403)."""
+    s = str(err or "").lower()
+    return any(
+        tok in s
+        for tok in (
+            "401",
+            "403",
+            "account_state_invalid",
+            "api_key_invalid",
+            "api key not valid",
+            "unauthenticated",
+            "permission_denied",
+            "permission denied",
+            "service account is deleted or disabled",
+        )
+    )
+
+
+def is_gemini_rate_limit_error(err: object) -> bool:
+    """Detecta erros temporários de cota/rate limit na chave Gemini (429)."""
+    s = str(err or "").lower()
+    return any(
+        tok in s
+        for tok in (
+            "429",
+            "rate limit",
+            "quota",
+            "resource exhausted",
+            "resourceexhausted",
+        )
+    )
 
 # --------------------------------------------------------------------------- #
 # Carga de chaves
@@ -88,14 +123,15 @@ def _load_env_keys(env_plural: str, env_singular: str) -> List[str]:
 
 def reload_keys():
     """Recarrega todas as chaves do ambiente. Chamado na inicialização."""
-    global _gemini_keys, _groq_keys, _gemini_cooldown, _groq_cooldown
+    global _gemini_keys, _groq_keys, _gemini_cooldown, _groq_cooldown, _gemini_disabled
     with _lock:
         _gemini_keys = _load_env_keys("GEMINI_API_KEYS", "GEMINI_API_KEY")
         _groq_keys = _load_env_keys("GROQ_API_KEYS", "GROQ_API_KEY")
 
-        # Limpa cooldowns de chaves que não existem mais
+        # Limpa cooldowns e bloqueios de chaves que não existem mais (ou após reload explícito)
         _gemini_cooldown = {k: v for k, v in _gemini_cooldown.items() if k in _gemini_keys}
         _groq_cooldown = {k: v for k, v in _groq_cooldown.items() if k in _groq_keys}
+        _gemini_disabled = set()
 
     if _gemini_keys:
         logger.info(f"{len(_gemini_keys)} chave(s) Gemini carregada(s)")
@@ -114,29 +150,40 @@ def _next_key(
     keys: List[str],
     idx: int,
     cooldown: dict,
-    total_requests: int
+    total_requests: int,
+    disabled: Optional[set] = None,
 ) -> Tuple[Optional[str], int, int, int]:
     """
-    Retorna a próxima chave disponível (sem cooldown).
+    Retorna a próxima chave disponível (sem cooldown e não desabilitada).
     Retorna (chave, índice_1based, total_keys, posição_no_array).
-    Se todas em cooldown, retorna a primeira mesmo em cooldown.
+    Nunca seleciona uma chave em `disabled` se houver outra habilitada.
     """
     if not keys:
         return None, 0, 0, 0
 
+    disabled_set = disabled or set()
     n = len(keys)
-    all_in_cooldown = all(
-        cooldown.get(k, 0) > time.time() for k in keys
+    now = time.time()
+
+    enabled_positions = [i for i, k in enumerate(keys) if k not in disabled_set]
+    if not enabled_positions:
+        return None, 0, n, 0
+
+    all_enabled_in_cooldown = all(
+        cooldown.get(keys[i], 0) > now for i in enabled_positions
     )
 
     for attempt in range(n):
         pos = (idx + attempt) % n
         key = keys[pos]
-        if all_in_cooldown or cooldown.get(key, 0) <= time.time():
+        if key in disabled_set:
+            continue
+        if all_enabled_in_cooldown or cooldown.get(key, 0) <= now:
             return key, pos + 1, n, pos
 
-    # Fallback: todas em cooldown, usa a primeira
-    return keys[0], 1, n, 0
+    # Fallback: primeira chave habilitada
+    first_pos = enabled_positions[0]
+    return keys[first_pos], first_pos + 1, n, first_pos
 
 
 def next_gemini_key() -> Tuple[Optional[str], int, int]:
@@ -147,7 +194,11 @@ def next_gemini_key() -> Tuple[Optional[str], int, int]:
     global _gemini_idx, _gemini_total_requests
     with _lock:
         key, num, total, pos = _next_key(
-            _gemini_keys, _gemini_idx, _gemini_cooldown, _gemini_total_requests
+            _gemini_keys,
+            _gemini_idx,
+            _gemini_cooldown,
+            _gemini_total_requests,
+            disabled=_gemini_disabled,
         )
         if key:
             _gemini_idx = (pos + 1) % total if total > 0 else 0
@@ -182,6 +233,17 @@ def mark_gemini_cooldown(key: str, seconds: int = COOLDOWN_SECONDS):
         logger.warning(f"Chave Gemini [{key[:12]}...] em cooldown por {seconds}s")
 
 
+def mark_gemini_invalid(key: str, reason: str = ""):
+    """Desabilita permanentemente (até reload_keys) uma chave Gemini com erro 401/403."""
+    global _last_configured_gemini_key
+    with _lock:
+        _gemini_disabled.add(key)
+        if _last_configured_gemini_key == key:
+            _last_configured_gemini_key = None
+        short_reason = f" ({reason[:120]})" if reason else ""
+        logger.error(f"Chave Gemini [{key[:12]}...] DESABILITADA por erro de autenticação{short_reason}")
+
+
 def mark_groq_cooldown(key: str, seconds: int = COOLDOWN_SECONDS):
     """Marca uma chave Groq para cooldown por N segundos."""
     with _lock:
@@ -203,6 +265,7 @@ def get_status() -> dict:
             gemini_keys_status.append({
                 "index": i + 1,
                 "key_preview": k[:12] + "...",
+                "disabled": k in _gemini_disabled,
                 "in_cooldown": cooldown_until > now,
                 "cooldown_remaining_s": max(0, int(cooldown_until - now)) if cooldown_until > now else 0,
             })
@@ -235,7 +298,8 @@ def get_simple_status() -> dict:
     """Versão simplificada para o dashboard (sem detalhes de cada chave)."""
     with _lock:
         gemini_active = sum(
-            1 for k in _gemini_keys if _gemini_cooldown.get(k, 0) <= time.time()
+            1 for k in _gemini_keys
+            if k not in _gemini_disabled and _gemini_cooldown.get(k, 0) <= time.time()
         )
         groq_active = sum(
             1 for k in _groq_keys if _groq_cooldown.get(k, 0) <= time.time()
@@ -243,7 +307,8 @@ def get_simple_status() -> dict:
         return {
             "gemini_total_keys": len(_gemini_keys),
             "gemini_active_keys": gemini_active,
-            "gemini_in_cooldown": len(_gemini_keys) - gemini_active,
+            "gemini_disabled_keys": len(_gemini_disabled),
+            "gemini_in_cooldown": len(_gemini_keys) - gemini_active - len(_gemini_disabled),
             "gemini_total_requests": _gemini_total_requests,
             "groq_total_keys": len(_groq_keys),
             "groq_active_keys": groq_active,

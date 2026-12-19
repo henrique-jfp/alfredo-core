@@ -16,6 +16,7 @@ v2 – Otimizações:
 import logging
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, Any, List
 
 logger = logging.getLogger("alfredo.smart_home_skill")
@@ -214,76 +215,150 @@ def _pick_best_device(devices: list, action: str, device_name: str | None, devic
 # EXECUÇÃO EM BACKGROUND (NÃO BLOQUEIA O PIPELINE)
 # ═══════════════════════════════════════════════════════════════════════════
 
+def _is_toggle_job(job: Dict[str, Any]) -> bool:
+    """Retorna True se o job for um comando toggle não-idempotente (ex.: scene.luz_*,
+    scene.ligar_desligar_*, action='toggle'). Reenviar esses comandos após ReadTimeout
+    pode reverter o estado físico do aparelho (religar uma luz que acabou de apagar)."""
+    action = str(job.get("action") or "").lower()
+    if action == "toggle":
+        return True
+    entity_id = str(job.get("entity_id") or "").lower()
+    if not entity_id.startswith("scene."):
+        return False
+    if "ligar_desligar" in entity_id or entity_id.startswith("scene.luz_"):
+        return True
+    dev_type = str(job.get("device_type") or "").lower()
+    if dev_type in ("light", "tv") and "desligar_" not in entity_id:
+        return True
+    return False
+
+
+def _is_read_timeout(exc: Exception) -> bool:
+    """Retorna True quando o erro é ReadTimeout (requisição já foi enviada ao HA,
+    apenas o ACK demorou — diferente de ConnectTimeout/ConnectionError)."""
+    try:
+        import requests
+        if isinstance(exc, requests.ConnectTimeout):
+            return False
+        if isinstance(exc, requests.ReadTimeout):
+            return True
+    except Exception:
+        pass
+    msg = str(exc or "").lower()
+    return "read timed out" in msg
+
+
+def _dispatch_single_ha_job(ha, job: Dict[str, Any]) -> bool:
+    """Executa um único job no Home Assistant com proteção contra retry de toggle em ReadTimeout."""
+    entity_id = job["entity_id"]
+    action = job["action"]
+    kwargs = job.get("kwargs", {})
+    is_scene = entity_id.startswith("scene.")
+    is_toggle = _is_toggle_job(job)
+
+    for attempt in range(3):
+        try:
+            if action == "activate_scene" or (action == "turn_on" and is_scene):
+                ha.activate_scene(entity_id)
+            elif action == "turn_on":
+                ha.turn_on(entity_id, **kwargs)
+            elif action == "turn_off":
+                if is_scene:
+                    ha.activate_scene(entity_id)  # Cena de desligar = ativa a cena
+                else:
+                    ha.turn_off(entity_id)
+            elif action == "toggle":
+                ha.toggle(entity_id)
+            elif action == "set_brightness":
+                ha.set_brightness(entity_id, kwargs.get("brightness", 128))
+            elif action == "set_speed":
+                ha.set_speed(entity_id, kwargs.get("speed", "medium"))
+            elif action == "set_color":
+                if hasattr(ha, "set_color"):
+                    ha.set_color(
+                        entity_id,
+                        rgb_color=kwargs.get("color", [255, 255, 255]),
+                        brightness=kwargs.get("brightness"),
+                    )
+                else:
+                    ha.turn_on(entity_id)  # Fallback
+            elif action == "set_color_temp":
+                if hasattr(ha, "set_color_temp"):
+                    ha.set_color_temp(
+                        entity_id,
+                        kelvin=kwargs.get("color_temp", 4000),
+                        brightness=kwargs.get("brightness"),
+                    )
+                else:
+                    ha.turn_on(entity_id)  # Fallback
+            return True
+
+        except Exception as e:
+            if is_toggle and _is_read_timeout(e):
+                logger.warning(
+                    f"ReadTimeout em cena/comando toggle {entity_id} — retry bloqueado para evitar "
+                    f"reversão de estado físico (sinal provavelmente já entregue ao hub)."
+                )
+                return True
+            if attempt < 2:
+                wait = 0.1 * (attempt + 1)
+                logger.warning(f"Retry {attempt+1}/2 para {entity_id}: {e} (aguardando {wait}s)")
+                time.sleep(wait)
+            else:
+                logger.error(f"Falha permanente ao controlar {entity_id}: {e}")
+                return False
+    return False
+
+
 def _execute_ha_calls(jobs: List[Dict[str, Any]]):
-    """Executa todas as chamadas ao Home Assistant em background.
+    """Executa todas as chamadas ao Home Assistant.
 
-    Cada job é um dict:
-      entity_id: str
-      action: str (turn_on | turn_off | toggle | activate_scene)
-      kwargs: dict (brightness, speed, color, etc.)
-
-    Retry: até 2 tentativas com backoff exponencial (100ms, 200ms).
+    - Agrupa jobs por cômodo (`room_id`): cômodos distintos rodam em PARALELO
+      para evitar soma de latências (ex.: quarto + sala), enquanto múltiplos
+      comandos no mesmo cômodo rodam em sequência para evitar colisão no hub IR/RF.
+    - Bloqueia retry em ReadTimeout para cenas toggle (`scene.luz_*`, `scene.ligar_desligar_*`).
     """
     from core.services.home_assistant import HomeAssistantManager
 
     ha = HomeAssistantManager()
     t0 = time.monotonic()
+
+    if not jobs:
+        return 0, 0
+
+    room_buckets: Dict[str, List[Dict[str, Any]]] = {}
+    for idx, job in enumerate(jobs):
+        r_key = str(job.get("room_id") or f"_single_{idx}")
+        room_buckets.setdefault(r_key, []).append(job)
+
+    def _run_bucket(bucket_jobs: List[Dict[str, Any]]):
+        b_ok = 0
+        b_fail = 0
+        for j_idx, jb in enumerate(bucket_jobs):
+            if _dispatch_single_ha_job(ha, jb):
+                b_ok += 1
+            else:
+                b_fail += 1
+            # Pequeno respiro entre múltiplos pulsos IR/RF no mesmo cômodo/hub
+            if j_idx < len(bucket_jobs) - 1 and jb["entity_id"].startswith("scene."):
+                time.sleep(0.15)
+        return b_ok, b_fail
+
     ok_count = 0
     fail_count = 0
 
-    for job in jobs:
-        entity_id = job["entity_id"]
-        action = job["action"]
-        kwargs = job.get("kwargs", {})
-        is_scene = entity_id.startswith("scene.")
-
-        for attempt in range(3):
-            try:
-                if action == "activate_scene" or (action == "turn_on" and is_scene):
-                    ha.activate_scene(entity_id)
-                elif action == "turn_on":
-                    ha.turn_on(entity_id, **kwargs)
-                elif action == "turn_off":
-                    if is_scene:
-                        ha.activate_scene(entity_id)  # Cena de desligar = ativa a cena
-                    else:
-                        ha.turn_off(entity_id)
-                elif action == "toggle":
-                    ha.toggle(entity_id)
-                elif action == "set_brightness":
-                    ha.set_brightness(entity_id, kwargs.get("brightness", 128))
-                elif action == "set_speed":
-                    ha.set_speed(entity_id, kwargs.get("speed", "medium"))
-                elif action == "set_color":
-                    if hasattr(ha, "set_color"):
-                        ha.set_color(
-                            entity_id,
-                            rgb_color=kwargs.get("color", [255, 255, 255]),
-                            brightness=kwargs.get("brightness"),
-                        )
-                    else:
-                        ha.turn_on(entity_id)  # Fallback
-                elif action == "set_color_temp":
-                    if hasattr(ha, "set_color_temp"):
-                        ha.set_color_temp(
-                            entity_id,
-                            kelvin=kwargs.get("color_temp", 4000),
-                            brightness=kwargs.get("brightness"),
-                        )
-                    else:
-                        ha.turn_on(entity_id)  # Fallback
-
-                ok_count += 1
-                break  # Sucesso, sem retry
-
-            except Exception as e:
-                if attempt < 2:
-                    wait = 0.1 * (attempt + 1)
-                    logger.warning(f"Retry {attempt+1}/2 para {entity_id}: {e} (aguardando {wait}s)")
-                    time.sleep(wait)
-                else:
-                    logger.error(f"Falha permanente ao controlar {entity_id}: {e}")
-                    fail_count += 1
+    if len(room_buckets) <= 1:
+        for bucket in room_buckets.values():
+            b_ok, b_fail = _run_bucket(bucket)
+            ok_count += b_ok
+            fail_count += b_fail
+    else:
+        with ThreadPoolExecutor(max_workers=min(4, len(room_buckets))) as pool:
+            futures = [pool.submit(_run_bucket, bucket) for bucket in room_buckets.values()]
+            for fut in futures:
+                b_ok, b_fail = fut.result()
+                ok_count += b_ok
+                fail_count += b_fail
 
     elapsed = (time.monotonic() - t0) * 1000
     logger.info(
@@ -400,15 +475,20 @@ class SmartHomeSkill:
             # ── Monta os jobs para execução em background ─────────────────
             for dev in selected:
                 is_scene = dev.entity_id.startswith("scene.")
+                dev_type_resolved = getattr(dev, "device_type", None) or device_type
                 if action in ("turn_off", "turn_on") and is_scene:
                     job = {
                         "entity_id": dev.entity_id,
                         "action": "activate_scene",
+                        "room_id": resolved_room_id,
+                        "device_type": dev_type_resolved,
                     }
                 else:
                     job = {
                         "entity_id": dev.entity_id,
                         "action": action,
+                        "room_id": resolved_room_id,
+                        "device_type": dev_type_resolved,
                         "kwargs": {
                             k: v for k, v in {
                                 "brightness": brightness_val,

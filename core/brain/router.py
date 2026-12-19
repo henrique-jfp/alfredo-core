@@ -31,7 +31,8 @@ from core.brain.skills.ambience_skill import AmbienceSkill
 from core.brain.skills.announce_skill import AnnounceSkill
 from core.services.key_manager import (
     next_gemini_key, next_groq_key,
-    mark_gemini_cooldown, mark_groq_cooldown,
+    mark_gemini_cooldown, mark_gemini_invalid, mark_groq_cooldown,
+    is_gemini_auth_error, is_gemini_rate_limit_error,
     get_simple_status, reload_keys,
     configure_genai
 )
@@ -1400,86 +1401,112 @@ class AgentRouter:
             return "Desculpe, não entendi a resposta do meu novo cérebro."
             
         except Exception as e:
-            err_str = str(e).lower()
-            if "429" in err_str or "rate limit" in err_str or "quota" in err_str or "resource exhausted" in err_str:
+            if is_gemini_auth_error(e):
+                logger.error(f"Chave Gemini [{selected_key_number}] inválida/desativada (401/403)! Desabilitando e trocando de chave.")
+                mark_gemini_invalid(current_key, str(e))
+                return self._process_with_fallback(text, context, tried_keys={current_key})
+            if is_gemini_rate_limit_error(e):
                 logger.warning(f"Chave Gemini [{selected_key_number}] atingiu rate limit! Cooldown de 60s.")
                 mark_gemini_cooldown(current_key)
-                # Tenta novamente com a próxima chave (recursão segura, no máximo 1 retry)
-                return self._process_with_fallback(text, context)
+                return self._process_with_fallback(text, context, tried_keys={current_key})
             logger.error(f"Erro na API do Gemini: {e}")
             return "Tive um problema de comunicação com o meu núcleo neural."
-    def _process_with_fallback(self, text: str, context: Dict[str, Any]) -> str:
-        """Tenta processar com a próxima chave Gemini disponível (após 429)."""
-        current_key, selected_key_number, total_keys = next_gemini_key()
-        if not current_key:
-            return "Todas as chaves do Gemini estão em cooldown. Tente novamente em alguns instantes."
-        logger.info(f"Gemini retry: usando chave [{selected_key_number} de {total_keys}]")
-        # Re-configura e tenta de novo (chama o mesmo fluxo sem passar pelo semantic router / groq)
-        try:
-            configure_genai(current_key)
-            import time
-            start_time = time.time()
-            db = context.get("db")
-            room_id = context.get("room_id")
 
-            # Reconstrói system prompt (versão simplificada, sem RAG para não atrasar)
-            system_prompt = (
-                "Você é o Alfredo, assistente residencial amigável e natural. "
-                "NUNCA use emojis. Se o usuário te chamar de Alexa, não corrija. "
-                "REGRA CRÍTICA: se existe uma ferramenta para a ação pedida, você DEVE chamá-la."
-            )
-            from datetime import datetime
-            now = datetime.now()
-            system_prompt += f"\n\nHorário: {now.strftime('%d/%m/%Y %H:%M')}"
-            tools = self._get_tools_schema()
-            model = genai.GenerativeModel(
-                model_name='gemini-3.1-flash-lite',
-                tools=tools,
-                system_instruction=system_prompt,
-                generation_config=genai.GenerationConfig(temperature=0.9)
-            )
-            chat = model.start_chat()
-            response = chat.send_message(text)
-            latency_ms = int((time.time() - start_time) * 1000)
+    def _process_with_fallback(self, text: str, context: Dict[str, Any], tried_keys: set | None = None) -> str:
+        """Tenta processar com as próximas chaves Gemini disponíveis (após 401/403/429),
+        suportando múltiplas tool calls na mesma resposta."""
+        tried = set(tried_keys or set())
+        status_info = get_simple_status()
+        max_attempts = max(1, status_info.get("gemini_total_keys", 1))
+        tools = self._get_tools_schema()
 
-            if response.parts:
-                part = response.parts[0]
-                if part.function_call:
-                    function_name = part.function_call.name
-                    arguments = type(part.function_call).to_dict(part.function_call).get("args", {})
-                    arguments["_text"] = text
-                    if "_tool_name" not in arguments:
-                        arguments["_tool_name"] = function_name
-                    skill = self.skills.get(function_name)
-                    if skill:
-                        if hasattr(skill, "execute_tool"):
-                            tool_result_obj = skill.execute_tool(arguments, context)
-                        else:
-                            tool_result_obj = skill.execute(text, context)
-                        if isinstance(tool_result_obj, str):
-                            return tool_result_obj
-                        if isinstance(tool_result_obj, dict) and tool_result_obj.get("direct_response"):
-                            return tool_result_obj["direct_response"]
-                        # Segunda chamada ao Gemini para formatar
-                        tool_response = chat.send_message(
-                            genai.protos.Part(
-                                function_response=genai.protos.FunctionResponse(
-                                    name=function_name,
-                                    response={"result": tool_result_obj}
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        now = datetime.now(ZoneInfo("America/Sao_Paulo"))
+        system_prompt = (
+            "Você é o Alfredo, assistente residencial amigável e natural. "
+            "NUNCA use emojis. Se o usuário te chamar de Alexa, não corrija. "
+            "REGRA CRÍTICA: se existe uma ferramenta para a ação pedida, você DEVE chamá-la. "
+            "Se o usuário pedir ações em vários dispositivos/cômodos, chame a ferramenta múltiplas vezes."
+            f"\n\nHorário: {now.strftime('%d/%m/%Y %H:%M')}"
+        )
+
+        for _ in range(max_attempts):
+            current_key, selected_key_number, total_keys = next_gemini_key()
+            if not current_key or current_key in tried:
+                break
+            tried.add(current_key)
+            logger.info(f"Gemini retry: usando chave [{selected_key_number} de {total_keys}]")
+            try:
+                configure_genai(current_key)
+                model = genai.GenerativeModel(
+                    model_name='gemini-3.1-flash-lite',
+                    tools=tools,
+                    system_instruction=system_prompt,
+                    generation_config=genai.GenerationConfig(temperature=0.9)
+                )
+                chat = model.start_chat()
+                response = chat.send_message(text)
+
+                if response.parts:
+                    fc_parts = [p for p in response.parts if getattr(p, "function_call", None)]
+                    if fc_parts:
+                        tool_response_parts = []
+                        direct_responses = []
+                        has_non_direct = False
+                        for part in fc_parts:
+                            function_name = part.function_call.name
+                            arguments = type(part.function_call).to_dict(part.function_call).get("args", {})
+                            arguments["_text"] = text
+                            if "_tool_name" not in arguments:
+                                arguments["_tool_name"] = function_name
+                            skill = self.skills.get(function_name)
+                            if not skill:
+                                tool_result_obj = {"error": f"Ferramenta '{function_name}' não existe."}
+                            elif hasattr(skill, "execute_tool"):
+                                tool_result_obj = skill.execute_tool(arguments, context)
+                            else:
+                                tool_result_obj = skill.execute(text, context)
+
+                            tool_response_parts.append(
+                                genai.protos.Part(
+                                    function_response=genai.protos.FunctionResponse(
+                                        name=function_name,
+                                        response={"result": tool_result_obj}
+                                    )
                                 )
-                            ),
+                            )
+                            if isinstance(tool_result_obj, str):
+                                if tool_result_obj not in direct_responses:
+                                    direct_responses.append(tool_result_obj)
+                            elif isinstance(tool_result_obj, dict) and tool_result_obj.get("direct_response"):
+                                dr = str(tool_result_obj["direct_response"])
+                                if dr not in direct_responses:
+                                    direct_responses.append(dr)
+                            else:
+                                has_non_direct = True
+
+                        if not has_non_direct and direct_responses:
+                            return " ".join(direct_responses)
+
+                        tool_response = chat.send_message(
+                            tool_response_parts,
                             tool_config={"function_calling_config": {"mode": "NONE"}},
                         )
                         return tool_response.text.strip()
-                return response.text.strip()
-            return "Desculpe, não consegui processar sua solicitação no momento."
-        except Exception as e2:
-            err2 = str(e2).lower()
-            if "429" in err2 or "rate limit" in err2:
-                mark_gemini_cooldown(current_key)
-                return "Todas as chaves do Gemini estão temporariamente sem disponibilidade. Tente novamente em instantes."
-            logger.error(f"Erro no fallback do Gemini: {e2}")
-            return "Tive um problema de comunicação com o meu núcleo neural."
+                    return response.text.strip()
+                return "Desculpe, não consegui processar sua solicitação no momento."
+            except Exception as e2:
+                if is_gemini_auth_error(e2):
+                    mark_gemini_invalid(current_key, str(e2))
+                    continue
+                if is_gemini_rate_limit_error(e2):
+                    mark_gemini_cooldown(current_key)
+                    continue
+                logger.error(f"Erro no fallback do Gemini: {e2}")
+                return "Tive um problema de comunicação com o meu núcleo neural."
+
+        return "Todas as chaves do Gemini estão temporariamente indisponíveis. Tente novamente em instantes."
 
     async def process_stream_async(self, text: str, context: Dict[str, Any]):
         """
@@ -1593,20 +1620,7 @@ class AgentRouter:
                 return
                 
             logger.info("Groq fast path (stream) falhou, caindo para Gemini (stream)")
-        # Seleciona chave Gemini via key_manager (round-robin + cooldown)
-        current_key, selected_key_number, total_keys = next_gemini_key()
-        if not current_key:
-            yield "Erro: Nenhuma chave do Gemini configurada."
-            return
-
-        logger.info(f"Gemini: usando chave [{selected_key_number} de {total_keys}] para este stream.")
-
-        # Pool persistente: só reconfigura quando a chave muda.
-        # Antes limpava _client_manager.clients.clear() em toda chamada,
-        # destruindo o pool gRPC e causando 500ms–2s de overhead.
-        configure_genai(current_key)
-
-        # Montar contexto idêntico ao `process`
+        # Montar contexto idêntico ao `process` (uma única vez, reutilizado em caso de troca de chave)
         db = context.get("db")
         room_id = context.get("room_id")
         history_str = ""
@@ -1665,66 +1679,105 @@ class AgentRouter:
 
         tools = self._get_tools_schema()
 
-        model = genai.GenerativeModel(
-            model_name='gemini-3.1-flash-lite',
-            system_instruction=system_prompt,
-            tools=tools,
-            generation_config=genai.GenerationConfig(temperature=0.8)
-        )
-        
-        chat = model.start_chat()
-        
-        logger.info("Iniciando requisição ao Gemini (Stream)...")
-        t_start = time.time()
-        
-        response = await chat.send_message_async(text, stream=True)
-        
+        # Loop resiliente multi-chave: garante retry transparente em 401/403/429
+        # inclusive quando send_message_async falha antes do primeiro chunk.
+        status_info = get_simple_status()
+        max_attempts = max(1, status_info.get("gemini_total_keys", 1))
+        tried_keys = set()
+
         buffer = ""
         first_chunk = False
         is_tool = False
         tool_calls_to_execute = []
-        
-        try:
-            async for chunk in response:
-                try:
-                    if chunk.parts:
-                        for part in chunk.parts:
-                            if part.function_call:
-                                is_tool = True
-                                tool_calls_to_execute.append({
-                                    "name": part.function_call.name,
-                                    "args": type(part.function_call).to_dict(part.function_call).get("args", {})
-                                })
-                except Exception:
-                    pass
+        chat = None
+        t_start = time.time()
+        stream_succeeded = False
+        selected_key_number = 0
 
-                chunk_text = ""
-                try:
-                    chunk_text = chunk.text
-                except Exception:
-                    pass
+        for _ in range(max_attempts):
+            current_key, selected_key_number, total_keys = next_gemini_key()
+            if not current_key or current_key in tried_keys:
+                break
+            tried_keys.add(current_key)
 
-                if chunk_text:
+            logger.info(f"Gemini: usando chave [{selected_key_number} de {total_keys}] para este stream.")
+            configure_genai(current_key)
+
+            model = genai.GenerativeModel(
+                model_name='gemini-3.1-flash-lite',
+                system_instruction=system_prompt,
+                tools=tools,
+                generation_config=genai.GenerationConfig(temperature=0.8)
+            )
+            chat = model.start_chat()
+
+            logger.info("Iniciando requisição ao Gemini (Stream)...")
+            t_start = time.time()
+            buffer = ""
+            first_chunk = False
+            is_tool = False
+            tool_calls_to_execute = []
+
+            try:
+                response = await chat.send_message_async(text, stream=True)
+                async for chunk in response:
+                    try:
+                        if chunk.parts:
+                            for part in chunk.parts:
+                                if part.function_call:
+                                    is_tool = True
+                                    tool_calls_to_execute.append({
+                                        "name": part.function_call.name,
+                                        "args": type(part.function_call).to_dict(part.function_call).get("args", {})
+                                    })
+                    except Exception:
+                        pass
+
+                    chunk_text = ""
+                    try:
+                        chunk_text = chunk.text
+                    except Exception:
+                        pass
+
+                    if chunk_text:
+                        if not first_chunk:
+                            logger.info(f"GEMINI TTFB (Primeiro Chunk): {time.time() - t_start:.3f}s")
+                            first_chunk = True
+                        buffer += chunk_text
+
+                        # STREAMING REAL: yield frases completas imediatamente
+                        for sentence in self._extract_sentences(buffer):
+                            yield sentence + " "
+                        buffer = self._get_remainder(buffer)
+
+                stream_succeeded = True
+                break
+            except Exception as e:
+                if is_gemini_auth_error(e):
+                    logger.error(
+                        f"Chave Gemini [{selected_key_number}] inválida/desativada no stream (401/403)! "
+                        "Desabilitando e tentando próxima chave..."
+                    )
+                    mark_gemini_invalid(current_key, str(e))
                     if not first_chunk:
-                        logger.info(f"GEMINI TTFB (Primeiro Chunk): {time.time() - t_start:.3f}s")
-                        first_chunk = True
-                    buffer += chunk_text
-                    
-                    # STREAMING REAL: yield frases completas imediatamente
-                    # para que o TTS comece a falar enquanto o Gemini gera o resto
-                    for sentence in self._extract_sentences(buffer):
-                        yield sentence + " "
-                    buffer = self._get_remainder(buffer)
-        except Exception as e:
-            err_str = str(e).lower()
-            if "429" in err_str or "rate limit" in err_str or "quota" in err_str or "resource exhausted" in err_str:
-                logger.warning(f"Chave Gemini [{selected_key_number}] atingiu rate limit no stream! Cooldown de 60s.")
-                mark_gemini_cooldown(current_key)
-                yield "Um momento, estou trocando de canal de comunicação..."
-                return
-            logger.error(f"Erro no stream do Gemini: {e}")
-            if not first_chunk:
-                yield "Tive uma pequena falha nos meus circuitos, mas já estou de volta."
+                        continue
+                elif is_gemini_rate_limit_error(e):
+                    logger.warning(
+                        f"Chave Gemini [{selected_key_number}] atingiu rate limit no stream! "
+                        "Cooldown 60s e tentando próxima chave..."
+                    )
+                    mark_gemini_cooldown(current_key)
+                    if not first_chunk:
+                        continue
+                else:
+                    logger.error(f"Erro no stream do Gemini: {e}")
+                    if not first_chunk:
+                        yield "Tive uma pequena falha nos meus circuitos, mas já estou de volta."
+                    return
+
+        if not stream_succeeded and not first_chunk:
+            yield "Desculpe, minhas chaves de inteligência artificial estão indisponíveis no momento."
+            return
 
         if is_tool and tool_calls_to_execute:
             tool_responses_list = []
