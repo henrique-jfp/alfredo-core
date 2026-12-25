@@ -557,7 +557,7 @@ def _compute_next_run_label(r: models.Routine, now: datetime) -> str:
 
 
 def _serialize_routine(r: models.Routine, now: datetime | None = None) -> dict:
-    now = now or datetime.now(BR_TZ)
+    now = now or datetime.now(TZ)
     today_str = now.strftime("%Y-%m-%d")
     return {
         "id": r.id,
@@ -584,7 +584,7 @@ def _serialize_routine(r: models.Routine, now: datetime | None = None) -> dict:
 @router.get("/routines")
 def get_routines(db: Session = Depends(get_db)):
     """Retorna todas as rotinas enriquecidas com status de hoje e próximo disparo."""
-    now = datetime.now(BR_TZ)
+    now = datetime.now(TZ)
     routines = db.query(models.Routine).order_by(models.Routine.created_at.desc()).all()
     return [_serialize_routine(r, now) for r in routines]
 
@@ -646,7 +646,7 @@ def skip_routine_today(routine_id: int, db: Session = Depends(get_db)):
     if not routine:
         raise HTTPException(status_code=404, detail="Rotina não encontrada.")
 
-    now = datetime.now(BR_TZ)
+    now = datetime.now(TZ)
     today_str = now.strftime("%Y-%m-%d")
     if routine.skipped_date == today_str:
         routine.skipped_date = None
