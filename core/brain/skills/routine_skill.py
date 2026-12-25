@@ -63,14 +63,14 @@ class RoutineSkill(Skill):
         return {
             "name": "manage_routine",
             "description": (
-                "GERENCIAR ROTINAS DE AUTOMAÇÃO: use esta ferramenta para CRIAR, ATUALIZAR ou DELETAR "
-                "rotinas que o Alfredo executa automaticamente em horários agendados. "
+                "GERENCIAR ROTINAS DE AUTOMAÇÃO: use esta ferramenta para CRIAR, ATUALIZAR, DELETAR ou "
+                "PULAR SÓ POR HOJE (skip_today) rotinas que o Alfredo executa automaticamente em horários agendados. "
                 "EXEMPLOS de frases que você DEVE converter para esta ferramenta:\n"
                 "- 'Toda segunda-feira às 7h da manhã, acende a luz do quarto e toca notícias'\n"
                 "- '15 minutos antes do pôr do sol no Rio de Janeiro, acende a luz da varanda'\n"
-                "- 'Quando a temperatura da sala passar de 30°C, liga o ar-condicionado'\n"
                 "- 'Cria uma rotina para acender a luz da sala todo dia às 18h'\n"
-                "- 'Apaga a rotina do café da manhã'\n\n"
+                "- 'Apaga a rotina do café da manhã'\n"
+                "- 'Para a rotina do lanche da Laura por hoje' / 'Cancela os avisos de hoje' / 'Pula a rotina de hoje' -> action='skip_today'\n\n"
                 "IMPORTANTE: se o usuário pedir algo como 'acende a luz do quarto' sem contexto de "
                 "recorrência/horário, NÃO invoque esta ferramenta — a ação deve ser tratada como "
                 "comando único, não como rotina."
@@ -80,8 +80,8 @@ class RoutineSkill(Skill):
                 "properties": {
                     "action": {
                         "type": "string",
-                        "description": "Ação a realizar: 'create' para criar, 'update' para alterar, 'delete' para remover.",
-                        "enum": ["create", "update", "delete"]
+                        "description": "Ação a realizar: 'create' para criar, 'update' para alterar, 'delete' para remover, 'skip_today' para cancelar/pular os próximos avisos da rotina apenas hoje (volta normalmente amanhã/próximo dia útil).",
+                        "enum": ["create", "update", "delete", "skip_today"]
                     },
                     "name": {
                         "type": "string",
@@ -185,9 +185,9 @@ class RoutineSkill(Skill):
             return {"error": "Sem acesso ao banco de dados ou sala. Contexto inválido."}
 
         action = kwargs.get("action")
-        if action not in ("create", "update", "delete"):
+        if action not in ("create", "update", "delete", "skip_today"):
             return {
-                "error": f"Ação '{action}' não reconhecida. Use 'create', 'update' ou 'delete'.",
+                "error": f"Ação '{action}' não reconhecida. Use 'create', 'update', 'delete' ou 'skip_today'.",
                 "status": "fail"
             }
 
@@ -203,6 +203,8 @@ class RoutineSkill(Skill):
             return self._atualizar(kwargs, db, room_id)
         elif action == "delete":
             return self._deletar(kwargs, db, room_id)
+        elif action == "skip_today":
+            return self._pular_hoje(kwargs, db, room_id)
 
         return {"error": "Ação não implementada.", "status": "fail"}
 
@@ -451,6 +453,115 @@ class RoutineSkill(Skill):
             logger.error(f"Erro ao deletar rotina {routine_id}: {e}")
             db.rollback()
             return {"error": f"Erro ao deletar: {str(e)}", "status": "fail"}
+
+    # ------------------------------------------------------------------
+    # SKIP TODAY (cancelar/pular próximos avisos só hoje)
+    # ------------------------------------------------------------------
+    def _pular_hoje(self, kwargs: Dict[str, Any], db, room_id: str) -> Dict[str, Any]:
+        """Marca rotinas correspondentes (ou todas as pendentes de hoje) com
+        last_run = agora, cancelando os próximos disparos apenas hoje.
+        Amanhã / próximo dia agendado voltam a tocar normalmente."""
+        import re
+        import unicodedata
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        now_br = datetime.now(ZoneInfo("America/Sao_Paulo"))
+        now_naive = now_br.replace(tzinfo=None)
+        today_date = now_br.date()
+        # Mapeamento do scheduler: 0=Domingo, 1=Segunda, ..., 6=Sábado
+        today_dow = str((now_br.weekday() + 1) % 7)
+
+        def _norm(s: str) -> str:
+            s = unicodedata.normalize("NFD", (s or "").lower())
+            s = "".join(c for c in s if unicodedata.category(c) != "Mn")
+            return re.sub(r"[^a-z0-9\s]", " ", s).strip()
+
+        active_routines = db.query(models.Routine).filter(
+            models.Routine.is_active == True
+        ).all()
+
+        if not active_routines:
+            return {
+                "status": "not_found",
+                "direct_response": "Não há nenhuma rotina ativa no momento."
+            }
+
+        # Filtra pelo nome se informado explícita ou implicitamente no _text
+        raw_name = (kwargs.get("name") or "").strip()
+        raw_text = (kwargs.get("_text") or "").strip()
+        stop_words = {
+            "alfredo", "alexa", "alex", "para", "parar", "pare", "pode", "cancela",
+            "cancelar", "cancele", "pula", "pular", "pule", "desativa", "desativar",
+            "interrompe", "interromper", "silencia", "silenciar", "rotina", "rotinas",
+            "aviso", "avisos", "lembrete", "lembretes", "alarme", "alarmes",
+            "hoje", "por", "de", "da", "do", "das", "dos", "a", "o", "as", "os",
+            "esse", "essa", "este", "esta", "ja", "sai", "so", "somente", "apenas",
+            "amanha", "volta", "voltar", "manha", "tarde", "noite", "essa", "aqui",
+        }
+        search_source = raw_name if raw_name else raw_text
+        query_tokens = [t for t in _norm(search_source).split() if len(t) >= 3 and t not in stop_words]
+
+        # Candidatas: primeiro tenta casar por nome; se não houve filtro específico, pega todas agendadas para hoje
+        matched = []
+        if query_tokens:
+            for r in active_routines:
+                r_norm = _norm(r.name or "")
+                if any(tok in r_norm for tok in query_tokens):
+                    matched.append(r)
+
+        if not matched:
+            for r in active_routines:
+                days_list = [d.strip() for d in (r.days_of_week or "0,1,2,3,4,5,6").split(",")]
+                if today_dow in days_list:
+                    matched.append(r)
+
+        if not matched:
+            return {
+                "status": "not_found",
+                "direct_response": "Não encontrei nenhuma rotina agendada para hoje."
+            }
+
+        # Marca como já executadas hoje todas que ainda não rodaram hoje
+        skipped = []
+        already_done = 0
+        for r in matched:
+            if r.last_run and r.last_run.date() == today_date:
+                already_done += 1
+                continue
+            r.last_run = now_naive
+            skipped.append(r)
+
+        if skipped:
+            db.commit()
+            try:
+                from core.services.scheduler import wakeup_scheduler
+                wakeup_scheduler()
+            except Exception:
+                pass
+            # Resume nome base (ex: "Lanche da Laura (07:02)" -> "Lanche da Laura")
+            base_names = []
+            for r in skipped:
+                base = re.sub(r"\s*\(\d{2}:\d{2}\)\s*$", "", r.name or "").strip() or r.name
+                if base not in base_names:
+                    base_names.append(base)
+            nomes_str = ", ".join(base_names)
+            logger.info(f"Rotinas puladas hoje ({today_date}): {[r.id for r in skipped]}")
+            return {
+                "status": "success",
+                "skipped_count": len(skipped),
+                "skipped_ids": [r.id for r in skipped],
+                "direct_response": (
+                    f"Pronto! Cancelei os próximos avisos de hoje para {nomes_str} "
+                    f"({len(skipped)} {'aviso cancelado' if len(skipped) == 1 else 'avisos cancelados'}). "
+                    f"No próximo dia agendado ela volta normalmente."
+                ),
+            }
+
+        return {
+            "status": "already_skipped",
+            "direct_response": "Todos os avisos dessa rotina já foram encerrados por hoje. Ela volta normalmente no próximo dia agendado."
+        }
 
     # ------------------------------------------------------------------
     # Utilitários
