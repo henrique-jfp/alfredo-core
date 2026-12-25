@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 from core.services.holidays_br import is_holiday_br
-from core.services.scheduler import AlfredoScheduler
+from core.services.scheduler import SchedulerManager
 
 TZ = ZoneInfo("America/Sao_Paulo")
 
@@ -48,35 +48,35 @@ class TestRoutineScheduling(unittest.TestCase):
     def test_repeat_window_and_skip_today(self):
         rt = self._make_routine()
         # Segunda-feira 28/12/2026 (dia útil normal)
-        self.assertTrue(AlfredoScheduler.should_routine_fire(rt, datetime(2026, 12, 28, 7, 0, tzinfo=TZ)))
-        self.assertFalse(AlfredoScheduler.should_routine_fire(rt, datetime(2026, 12, 28, 7, 1, tzinfo=TZ)))
-        self.assertTrue(AlfredoScheduler.should_routine_fire(rt, datetime(2026, 12, 28, 7, 2, tzinfo=TZ)))
-        self.assertTrue(AlfredoScheduler.should_routine_fire(rt, datetime(2026, 12, 28, 7, 12, tzinfo=TZ)))
-        self.assertFalse(AlfredoScheduler.should_routine_fire(rt, datetime(2026, 12, 28, 7, 14, tzinfo=TZ)))
+        self.assertTrue(SchedulerManager.should_routine_fire(rt, datetime(2026, 12, 28, 7, 0, tzinfo=TZ)))
+        self.assertFalse(SchedulerManager.should_routine_fire(rt, datetime(2026, 12, 28, 7, 1, tzinfo=TZ)))
+        self.assertTrue(SchedulerManager.should_routine_fire(rt, datetime(2026, 12, 28, 7, 2, tzinfo=TZ)))
+        self.assertTrue(SchedulerManager.should_routine_fire(rt, datetime(2026, 12, 28, 7, 12, tzinfo=TZ)))
+        self.assertFalse(SchedulerManager.should_routine_fire(rt, datetime(2026, 12, 28, 7, 14, tzinfo=TZ)))
 
         # Mesmo minuto já disparado não repete no mesmo minuto
         rt.last_run = datetime(2026, 12, 28, 7, 2)
-        self.assertFalse(AlfredoScheduler.should_routine_fire(rt, datetime(2026, 12, 28, 7, 2, tzinfo=TZ)))
+        self.assertFalse(SchedulerManager.should_routine_fire(rt, datetime(2026, 12, 28, 7, 2, tzinfo=TZ)))
         # Próximo intervalo (07:04) dispara normalmente
-        self.assertTrue(AlfredoScheduler.should_routine_fire(rt, datetime(2026, 12, 28, 7, 4, tzinfo=TZ)))
+        self.assertTrue(SchedulerManager.should_routine_fire(rt, datetime(2026, 12, 28, 7, 4, tzinfo=TZ)))
 
         # Pulada hoje -> para imediatamente 07:04..07:12 e volta amanhã (29/12) às 07:00
         rt.skipped_date = "2026-12-28"
-        self.assertFalse(AlfredoScheduler.should_routine_fire(rt, datetime(2026, 12, 28, 7, 4, tzinfo=TZ)))
-        self.assertTrue(AlfredoScheduler.should_routine_fire(rt, datetime(2026, 12, 29, 7, 0, tzinfo=TZ)))
+        self.assertFalse(SchedulerManager.should_routine_fire(rt, datetime(2026, 12, 28, 7, 4, tzinfo=TZ)))
+        self.assertTrue(SchedulerManager.should_routine_fire(rt, datetime(2026, 12, 29, 7, 0, tzinfo=TZ)))
 
     def test_skip_holidays_on_christmas(self):
         rt = self._make_routine()
         # Sexta-feira 25/12/2026 (Natal) -> não dispara quando skip_holidays=True
-        self.assertFalse(AlfredoScheduler.should_routine_fire(rt, datetime(2026, 12, 25, 7, 0, tzinfo=TZ)))
+        self.assertFalse(SchedulerManager.should_routine_fire(rt, datetime(2026, 12, 25, 7, 0, tzinfo=TZ)))
         rt.skip_holidays = False
-        self.assertTrue(AlfredoScheduler.should_routine_fire(rt, datetime(2026, 12, 25, 7, 0, tzinfo=TZ)))
+        self.assertTrue(SchedulerManager.should_routine_fire(rt, datetime(2026, 12, 25, 7, 0, tzinfo=TZ)))
 
     def test_single_fire_without_repeat(self):
         rt = self._make_routine(repeat_interval_minutes=None, repeat_until=None)
-        self.assertTrue(AlfredoScheduler.should_routine_fire(rt, datetime(2026, 12, 28, 7, 0, tzinfo=TZ)))
+        self.assertTrue(SchedulerManager.should_routine_fire(rt, datetime(2026, 12, 28, 7, 0, tzinfo=TZ)))
         rt.last_run = datetime(2026, 12, 28, 7, 0)
-        self.assertFalse(AlfredoScheduler.should_routine_fire(rt, datetime(2026, 12, 28, 7, 0, tzinfo=TZ)))
+        self.assertFalse(SchedulerManager.should_routine_fire(rt, datetime(2026, 12, 28, 7, 0, tzinfo=TZ)))
 
 
 if __name__ == "__main__":
