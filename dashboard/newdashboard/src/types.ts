@@ -59,11 +59,20 @@ export interface Satellite {
 export interface Routine {
   id: number;
   name: string;
+  trigger_type: 'time' | 'sunset_offset' | string;
   trigger_value: string;
   room_id: string;
+  action_type: 'multi_action' | 'simulate_command' | string;
   action_value: string;
   is_active: boolean;
   days_of_week: string;
+  repeat_interval_minutes?: number | null;
+  repeat_until?: string | null;
+  skip_holidays?: boolean;
+  skipped_date?: string | null;
+  notify_whatsapp?: boolean;
+  is_skipped_today?: boolean;
+  next_run_label?: string;
 }
 
 export interface Memory {

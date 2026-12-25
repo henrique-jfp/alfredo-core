@@ -486,35 +486,176 @@ async def test_spotify_connection():
 
 class RoutineCreate(BaseModel):
     name: str
-    trigger_type: str
+    trigger_type: str = "time"
     trigger_value: str
     action_type: str
     action_value: str
     room_id: str
     days_of_week: str = "0,1,2,3,4,5,6"
-    
+    repeat_interval_minutes: Optional[int] = None
+    repeat_until: Optional[str] = None
+    skip_holidays: bool = False
+    notify_whatsapp: bool = False
+
+
+class RoutineUpdate(BaseModel):
+    name: Optional[str] = None
+    trigger_type: Optional[str] = None
+    trigger_value: Optional[str] = None
+    action_type: Optional[str] = None
+    action_value: Optional[str] = None
+    room_id: Optional[str] = None
+    days_of_week: Optional[str] = None
+    repeat_interval_minutes: Optional[int] = None
+    repeat_until: Optional[str] = None
+    skip_holidays: Optional[bool] = None
+    notify_whatsapp: Optional[bool] = None
+    is_active: Optional[bool] = None
+
+
+def _compute_next_run_label(r: models.Routine, now: datetime) -> str:
+    if not r.is_active:
+        return "Pausada"
+    if r.trigger_type == "sunset_offset":
+        return f"Pôr do sol ({r.trigger_value})"
+
+    from core.services.holidays_br import is_holiday_br
+    today_str = now.strftime("%Y-%m-%d")
+    days_list = [d.strip() for d in (r.days_of_week or "0,1,2,3,4,5,6").split(",")]
+    day_names = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"]
+
+    try:
+        hh, mm = [int(x) for x in (r.trigger_value or "00:00").split(":")]
+    except Exception:
+        return r.trigger_value or ""
+
+    for offset in range(0, 15):
+        cand_date = (now + timedelta(days=offset)).date()
+        cand_str = cand_date.strftime("%Y-%m-%d")
+        cand_dow = str((cand_date.weekday() + 1) % 7)
+        if cand_dow not in days_list:
+            continue
+        if offset == 0 and r.skipped_date == today_str:
+            continue
+        if r.skip_holidays and is_holiday_br(cand_date)[0]:
+            continue
+        if offset == 0:
+            # Verifica se ainda vai disparar hoje (considerando repeat_until se houver)
+            check_hh, check_mm = hh, mm
+            if r.repeat_interval_minutes and r.repeat_until:
+                try:
+                    check_hh, check_mm = [int(x) for x in r.repeat_until.split(":")]
+                except Exception:
+                    pass
+            if (now.hour, now.minute) >= (check_hh, check_mm):
+                continue
+            return f"Hoje às {r.trigger_value}"
+        if offset == 1:
+            return f"Amanhã às {r.trigger_value}"
+        return f"{day_names[int(cand_dow)]} ({cand_date.strftime('%d/%m')}) às {r.trigger_value}"
+    return r.trigger_value or ""
+
+
+def _serialize_routine(r: models.Routine, now: datetime | None = None) -> dict:
+    now = now or datetime.now(BR_TZ)
+    today_str = now.strftime("%Y-%m-%d")
+    return {
+        "id": r.id,
+        "name": r.name,
+        "trigger_type": r.trigger_type,
+        "trigger_value": r.trigger_value,
+        "action_type": r.action_type,
+        "action_value": r.action_value,
+        "room_id": r.room_id,
+        "is_active": bool(r.is_active),
+        "days_of_week": r.days_of_week or "0,1,2,3,4,5,6",
+        "repeat_interval_minutes": r.repeat_interval_minutes,
+        "repeat_until": r.repeat_until,
+        "skip_holidays": bool(r.skip_holidays),
+        "skipped_date": r.skipped_date,
+        "notify_whatsapp": bool(r.notify_whatsapp),
+        "is_skipped_today": r.skipped_date == today_str,
+        "next_run_label": _compute_next_run_label(r, now),
+        "last_run": _to_brasilia_iso(r.last_run) if r.last_run else None,
+        "created_at": _to_brasilia_iso(r.created_at) if r.created_at else None,
+    }
+
+
 @router.get("/routines")
 def get_routines(db: Session = Depends(get_db)):
-    """Retorna todas as rotinas."""
+    """Retorna todas as rotinas enriquecidas com status de hoje e próximo disparo."""
+    now = datetime.now(BR_TZ)
     routines = db.query(models.Routine).order_by(models.Routine.created_at.desc()).all()
-    return routines
+    return [_serialize_routine(r, now) for r in routines]
+
 
 @router.post("/routines")
 def create_routine(payload: RoutineCreate, db: Session = Depends(get_db)):
     """Cria uma nova rotina."""
     new_routine = models.Routine(
-        name=payload.name,
+        name=payload.name.strip(),
         trigger_type=payload.trigger_type,
         trigger_value=payload.trigger_value,
         action_type=payload.action_type,
         action_value=payload.action_value,
         room_id=payload.room_id,
-        days_of_week=payload.days_of_week
+        days_of_week=payload.days_of_week,
+        repeat_interval_minutes=payload.repeat_interval_minutes,
+        repeat_until=payload.repeat_until,
+        skip_holidays=payload.skip_holidays,
+        notify_whatsapp=payload.notify_whatsapp,
     )
     db.add(new_routine)
     db.commit()
     db.refresh(new_routine)
-    return new_routine
+    try:
+        from core.services.scheduler import wakeup_scheduler
+        wakeup_scheduler()
+    except Exception:
+        pass
+    return _serialize_routine(new_routine)
+
+
+@router.put("/routines/{routine_id}")
+def update_routine(routine_id: int, payload: RoutineUpdate, db: Session = Depends(get_db)):
+    """Atualiza uma rotina existente."""
+    routine = db.query(models.Routine).filter(models.Routine.id == routine_id).first()
+    if not routine:
+        raise HTTPException(status_code=404, detail="Rotina não encontrada.")
+
+    update_data = payload.model_dump(exclude_unset=True)
+    for field, value in update_data.items():
+        if field == "name" and isinstance(value, str):
+            value = value.strip()
+        setattr(routine, field, value)
+
+    db.commit()
+    db.refresh(routine)
+    try:
+        from core.services.scheduler import wakeup_scheduler
+        wakeup_scheduler()
+    except Exception:
+        pass
+    return _serialize_routine(routine)
+
+
+@router.post("/routines/{routine_id}/skip-today")
+def skip_routine_today(routine_id: int, db: Session = Depends(get_db)):
+    """Alterna o pulo da rotina apenas para o dia de hoje."""
+    routine = db.query(models.Routine).filter(models.Routine.id == routine_id).first()
+    if not routine:
+        raise HTTPException(status_code=404, detail="Rotina não encontrada.")
+
+    now = datetime.now(BR_TZ)
+    today_str = now.strftime("%Y-%m-%d")
+    if routine.skipped_date == today_str:
+        routine.skipped_date = None
+    else:
+        routine.skipped_date = today_str
+    db.commit()
+    db.refresh(routine)
+    return _serialize_routine(routine, now)
+
 
 @router.delete("/routines/{routine_id}")
 def delete_routine(routine_id: int, db: Session = Depends(get_db)):
@@ -525,16 +666,18 @@ def delete_routine(routine_id: int, db: Session = Depends(get_db)):
         db.commit()
     return {"status": "success"}
 
+
 @router.patch("/routines/{routine_id}/toggle")
 def toggle_routine(routine_id: int, db: Session = Depends(get_db)):
     """Pausa ou ativa uma rotina."""
     routine = db.query(models.Routine).filter(models.Routine.id == routine_id).first()
     if not routine:
-        return {"error": "Routine not found"}
-        
+        raise HTTPException(status_code=404, detail="Rotina não encontrada.")
+
     routine.is_active = not routine.is_active
     db.commit()
-    return {"status": "success", "is_active": routine.is_active}
+    db.refresh(routine)
+    return _serialize_routine(routine)
 
 @router.post("/routines/{routine_id}/test")
 def test_routine(routine_id: int, db: Session = Depends(get_db)):
@@ -672,18 +815,6 @@ def delete_location(location_id: int, db: Session = Depends(get_db)):
         db.delete(loc)
         db.commit()
     return {"status": "success"}
-
-# --- TOGGLE ROTINA ---
-
-@router.patch("/routines/{routine_id}/toggle")
-def toggle_routine(routine_id: int, db: Session = Depends(get_db)):
-    """Ativa/desativa uma rotina."""
-    routine = db.query(models.Routine).filter(models.Routine.id == routine_id).first()
-    if not routine:
-        return {"error": "Routine not found"}
-    routine.is_active = not routine.is_active
-    db.commit()
-    return {"status": "success", "is_active": routine.is_active}
 
 # --- INTELIGÊNCIA / MEMÓRIA ---
 

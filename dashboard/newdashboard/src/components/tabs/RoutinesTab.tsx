@@ -1,19 +1,35 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../lib/api';
-import { Clock, PlusCircle, HelpCircle, X, Play, Trash2, ChevronRight, Sparkles, MessageSquare } from 'lucide-react';
+import {
+  Clock,
+  PlusCircle,
+  HelpCircle,
+  X,
+  Play,
+  Trash2,
+  Sparkles,
+  Pencil,
+  SkipForward,
+  Repeat,
+  CalendarOff,
+  MessageCircle,
+  Sunset,
+  Volume2,
+  Zap,
+} from 'lucide-react';
 import { Routine, DEFAULT_ROOM, ROOM_LABELS, ROOM_IDS, RoomId } from '../../types';
 import { EmptyState, SectionHeading, StatusPulse } from '../ui/DashboardPrimitives';
 import { Modal } from '../ui/Modal';
 import { cn } from '../../lib/utils';
 
 const DAYS = [
-  { label: 'D', value: 0 },
-  { label: 'S', value: 1 },
-  { label: 'T', value: 2 },
-  { label: 'Q', value: 3 },
-  { label: 'Q', value: 4 },
-  { label: 'S', value: 5 },
-  { label: 'S', value: 6 },
+  { label: 'D', full: 'Dom', value: 0 },
+  { label: 'S', full: 'Seg', value: 1 },
+  { label: 'T', full: 'Ter', value: 2 },
+  { label: 'Q', full: 'Qua', value: 3 },
+  { label: 'Q', full: 'Qui', value: 4 },
+  { label: 'S', full: 'Sex', value: 5 },
+  { label: 'S', full: 'Sáb', value: 6 },
 ];
 
 const HOUSE_DEVICES = {
@@ -22,17 +38,29 @@ const HOUSE_DEVICES = {
   tv: [ROOM_IDS.LIVING, ROOM_IDS.BEDROOM],
 };
 
-type ActionCategory = 'smart_home' | 'climate' | 'news' | 'music' | 'calendar' | 'web_search' | 'safety' | 'custom_prompt';
+type ActionCategory =
+  | 'tts'
+  | 'smart_home'
+  | 'climate'
+  | 'news'
+  | 'music'
+  | 'calendar'
+  | 'web_search'
+  | 'safety'
+  | 'custom_prompt';
 
 export type ActionBlock = {
   id: string;
   category: ActionCategory;
+  // TTS direto (sem LLM)
+  tts_content?: string;
   // Smart Home
   location?: RoomId | string;
   device_type?: 'light' | 'fan' | 'tv';
   action?: string;
   app_name?: string;
   color_name?: string;
+  brightness_pct?: number;
   // Weather
   weather_type?: 'current' | 'forecast';
   // Music
@@ -45,26 +73,224 @@ export type ActionBlock = {
   prompt_text?: string;
 };
 
+type FormState = {
+  name: string;
+  trigger_type: 'time' | 'sunset_offset';
+  trigger_value: string;
+  room_id: string;
+  days_of_week: number[];
+  repeat_enabled: boolean;
+  repeat_interval_minutes: number;
+  repeat_until: string;
+  skip_holidays: boolean;
+  notify_whatsapp: boolean;
+  actions_list: ActionBlock[];
+};
+
+const INITIAL_FORM: FormState = {
+  name: '',
+  trigger_type: 'time',
+  trigger_value: '07:00',
+  room_id: DEFAULT_ROOM,
+  days_of_week: [1, 2, 3, 4, 5],
+  repeat_enabled: false,
+  repeat_interval_minutes: 2,
+  repeat_until: '07:12',
+  skip_holidays: true,
+  notify_whatsapp: false,
+  actions_list: [],
+};
+
+function uid(): string {
+  return Math.random().toString(36).substring(2, 9);
+}
+
+/** Converte os blocos visuais da UI para o JSON estruturado `multi_action` do scheduler (sem LLM para SmartHome/TTS!). */
+function blocksToMultiAction(blocks: ActionBlock[]): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  for (const b of blocks) {
+    if (b.category === 'tts') {
+      if (b.tts_content?.trim()) {
+        out.push({ device_type: 'tts', content: b.tts_content.trim() });
+      }
+    } else if (b.category === 'smart_home') {
+      if (b.device_type === 'light') {
+        const entry: Record<string, unknown> = {
+          device_type: 'light',
+          location: b.location || ROOM_IDS.LIVING,
+          action: b.action || 'power_on',
+          state: b.action === 'power_off' ? 'off' : 'on',
+        };
+        if (b.action === 'change_color' && b.color_name) entry.color_name = b.color_name;
+        if (typeof b.brightness_pct === 'number' && b.location === ROOM_IDS.OFFICE) {
+          entry.brightness_pct = b.brightness_pct;
+        }
+        out.push(entry);
+      } else if (b.device_type === 'fan') {
+        out.push({
+          device_type: 'fan',
+          location: b.location || ROOM_IDS.LIVING,
+          action: b.action || 'power_on',
+          state: b.action === 'power_off' ? 'off' : 'on',
+        });
+      } else if (b.device_type === 'tv') {
+        const entry: Record<string, unknown> = {
+          device_type: 'tv',
+          location: b.location || ROOM_IDS.LIVING,
+          action: b.action || 'power_on',
+        };
+        if (b.action === 'open_app') entry.app_name = b.app_name || 'Netflix';
+        out.push(entry);
+      }
+    } else if (b.category === 'climate') {
+      out.push({
+        device_type: 'command',
+        category: 'climate',
+        weather_type: b.weather_type || 'current',
+        text:
+          b.weather_type === 'forecast'
+            ? 'Me dê a previsão do tempo para o dia todo.'
+            : 'Me dê a previsão do tempo atual.',
+      });
+    } else if (b.category === 'news') {
+      out.push({
+        device_type: 'command',
+        category: 'news',
+        text: 'Me dê um resumo das principais notícias de hoje.',
+      });
+    } else if (b.category === 'calendar') {
+      out.push({
+        device_type: 'command',
+        category: 'calendar',
+        text: 'Faça um resumo dos meus eventos e compromissos do calendário para hoje.',
+      });
+    } else if (b.category === 'music') {
+      out.push({
+        device_type: 'command',
+        category: 'music',
+        music_query: b.music_query || '',
+        text: `Toque ${b.music_query || 'alguma música boa'} no Spotify.`,
+      });
+    } else if (b.category === 'web_search') {
+      if (b.search_query?.trim()) {
+        out.push({
+          device_type: 'command',
+          category: 'web_search',
+          search_query: b.search_query.trim(),
+          text: `Pesquise na internet sobre: ${b.search_query.trim()} e me resuma os resultados.`,
+        });
+      }
+    } else if (b.category === 'safety') {
+      out.push({
+        device_type: 'command',
+        category: 'safety',
+        safety_areas: b.safety_areas || '',
+        text: b.safety_areas?.trim()
+          ? `Verifique alertas de segurança, tiroteios e trânsito nas áreas: ${b.safety_areas.trim()}.`
+          : 'Verifique alertas gerais de segurança e trânsito no Rio de Janeiro.',
+      });
+    } else if (b.category === 'custom_prompt') {
+      if (b.prompt_text?.trim()) {
+        out.push({
+          device_type: 'command',
+          category: 'custom_prompt',
+          text: b.prompt_text.trim(),
+        });
+      }
+    }
+  }
+  return out;
+}
+
+/** Reconstrói os blocos visuais a partir de uma rotina salva (suporta multi_action e simulate_command legado). */
+function routineToBlocks(rt: Routine): ActionBlock[] {
+  if (rt.action_type === 'multi_action') {
+    try {
+      const parsed = JSON.parse(rt.action_value);
+      if (Array.isArray(parsed)) {
+        return parsed.map((a: any): ActionBlock => {
+          if (a.device_type === 'tts') {
+            return { id: uid(), category: 'tts', tts_content: a.content || '' };
+          }
+          if (a.device_type === 'light' || a.device_type === 'fan' || a.device_type === 'tv') {
+            return {
+              id: uid(),
+              category: 'smart_home',
+              device_type: a.device_type,
+              location: a.location || rt.room_id,
+              action: a.action || (a.state === 'off' ? 'power_off' : 'power_on'),
+              app_name: a.app_name,
+              color_name: a.color_name,
+              brightness_pct: a.brightness_pct,
+            };
+          }
+          if (a.category === 'climate') return { id: uid(), category: 'climate', weather_type: a.weather_type || 'current' };
+          if (a.category === 'news') return { id: uid(), category: 'news' };
+          if (a.category === 'calendar') return { id: uid(), category: 'calendar' };
+          if (a.category === 'music') return { id: uid(), category: 'music', music_query: a.music_query || '' };
+          if (a.category === 'web_search') return { id: uid(), category: 'web_search', search_query: a.search_query || '' };
+          if (a.category === 'safety') return { id: uid(), category: 'safety', safety_areas: a.safety_areas || '' };
+          return { id: uid(), category: 'custom_prompt', prompt_text: a.text || a.content || '' };
+        });
+      }
+    } catch {
+      // Fallback abaixo
+    }
+  }
+  return [{ id: uid(), category: 'custom_prompt', prompt_text: rt.action_value || '' }];
+}
+
+function summarizeRoutineActions(rt: Routine): string {
+  if (rt.action_type === 'multi_action') {
+    try {
+      const parsed = JSON.parse(rt.action_value);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed
+          .map((a: any) => {
+            if (a.device_type === 'tts') return `🔊 "${a.content}"`;
+            if (a.device_type === 'light') {
+              const room = ROOM_LABELS[a.location as RoomId] || a.location || '';
+              if (a.color_name) return `💡 Luz ${room} → ${a.color_name}`;
+              return `💡 ${a.action === 'power_off' || a.state === 'off' ? 'Desligar' : 'Ligar'} luz ${room}`;
+            }
+            if (a.device_type === 'fan') {
+              const room = ROOM_LABELS[a.location as RoomId] || a.location || '';
+              return `🌀 Ventilador ${room} (${a.action || a.state || 'on'})`;
+            }
+            if (a.device_type === 'tv') {
+              const room = ROOM_LABELS[a.location as RoomId] || a.location || '';
+              return `📺 TV ${room} (${a.action === 'open_app' ? a.app_name || 'App' : a.action || 'on'})`;
+            }
+            return `✨ ${a.text || ''}`;
+          })
+          .filter(Boolean)
+          .join(' · ');
+      }
+    } catch {
+      // fallback
+    }
+  }
+  return rt.action_value;
+}
+
+function formatDaysLabel(daysStr: string): string {
+  const arr = (daysStr || '0,1,2,3,4,5,6')
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .sort();
+  if (arr.join(',') === '0,1,2,3,4,5,6') return 'Todos os dias';
+  if (arr.join(',') === '1,2,3,4,5') return 'Seg–Sex';
+  if (arr.join(',') === '0,6') return 'Fim de semana';
+  return arr.map((d) => DAYS.find((x) => String(x.value) === d)?.full || d).join(', ');
+}
+
 export function RoutinesTab() {
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [showHelp, setShowHelp] = useState(false);
-  const [formData, setFormData] = useState<{
-    name: string;
-    trigger_value: string;
-    room_id: string;
-    days_of_week: number[];
-    actions_list: ActionBlock[];
-  }>({
-    name: '',
-    trigger_value: '',
-    room_id: DEFAULT_ROOM,
-    days_of_week: [0, 1, 2, 3, 4, 5, 6],
-    actions_list: [],
-  });
-
-  useEffect(() => {
-    fetchRoutines();
-  }, []);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [formData, setFormData] = useState<FormState>(INITIAL_FORM);
 
   const fetchRoutines = async () => {
     try {
@@ -75,12 +301,42 @@ export function RoutinesTab() {
     }
   };
 
+  useEffect(() => {
+    fetchRoutines();
+  }, []);
+
+  const handleEdit = (rt: Routine) => {
+    setEditingId(rt.id);
+    const days = (rt.days_of_week || '0,1,2,3,4,5,6')
+      .split(',')
+      .map((s) => Number(s.trim()))
+      .filter((n) => !Number.isNaN(n));
+    setFormData({
+      name: rt.name,
+      trigger_type: rt.trigger_type === 'sunset_offset' ? 'sunset_offset' : 'time',
+      trigger_value: rt.trigger_value || '07:00',
+      room_id: rt.room_id || DEFAULT_ROOM,
+      days_of_week: days.length ? days : [0, 1, 2, 3, 4, 5, 6],
+      repeat_enabled: Boolean(rt.repeat_interval_minutes && rt.repeat_until),
+      repeat_interval_minutes: rt.repeat_interval_minutes || 2,
+      repeat_until: rt.repeat_until || '07:12',
+      skip_holidays: Boolean(rt.skip_holidays),
+      notify_whatsapp: Boolean(rt.notify_whatsapp),
+      actions_list: routineToBlocks(rt),
+    });
+  };
+
+  const handleCancelEdit = () => {
+    setEditingId(null);
+    setFormData(INITIAL_FORM);
+  };
+
   const handleDelete = async (id: number) => {
-    const confirmed = window.confirm('Tem certeza que deseja excluir esta rotina?');
-    if (!confirmed) return;
+    if (!window.confirm('Tem certeza que deseja excluir esta rotina?')) return;
     try {
       await api.deleteRoutine(id);
-      setRoutines(routines.filter((r) => r.id !== id));
+      setRoutines((prev) => prev.filter((r) => r.id !== id));
+      if (editingId === id) handleCancelEdit();
     } catch (e) {
       console.error(e);
     }
@@ -88,8 +344,17 @@ export function RoutinesTab() {
 
   const handleToggle = async (id: number) => {
     try {
-      const res = await api.toggleRoutine(id);
-      setRoutines(routines.map(r => r.id === id ? { ...r, is_active: res.is_active } : r));
+      const updated = await api.toggleRoutine(id);
+      setRoutines((prev) => prev.map((r) => (r.id === id ? updated : r)));
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const handleSkipToday = async (id: number) => {
+    try {
+      const updated = await api.skipRoutineToday(id);
+      setRoutines((prev) => prev.map((r) => (r.id === id ? updated : r)));
     } catch (e) {
       console.error(e);
     }
@@ -98,137 +363,125 @@ export function RoutinesTab() {
   const handleTest = async (id: number) => {
     try {
       await api.testRoutine(id);
-      alert('Rotina enviada para execução!');
+      alert('Rotina disparada para teste!');
     } catch (e) {
       console.error(e);
     }
-  };
-
-  const generatePromptFromBlocks = (blocks: ActionBlock[]): string => {
-    const sentences: string[] = [];
-    for (const block of blocks) {
-      if (block.category === 'smart_home') {
-        const roomName = ROOM_LABELS[block.location as RoomId] || block.location || 'o cômodo';
-        const art = roomName === 'Sala de Estar' ? 'da ' : 'do ';
-        
-        if (block.device_type === 'light') {
-          if (block.action === 'change_color' && block.color_name) sentences.push(`Mude a cor da luz ${art}${roomName} para ${block.color_name}.`);
-          else if (block.action === 'power_off') sentences.push(`Desligue a luz ${art}${roomName}.`);
-          else sentences.push(`Ligue a luz ${art}${roomName}.`);
-        } else if (block.device_type === 'fan') {
-          if (block.action === 'turn_on_light') sentences.push(`Acenda a luz do ventilador ${art}${roomName}.`);
-          else if (block.action === 'turn_off_light') sentences.push(`Apague a luz do ventilador ${art}${roomName}.`);
-          else if (block.action === 'power_off') sentences.push(`Desligue apenas o ventilador ${art}${roomName}.`);
-          else if (block.action === 'turn_off_all') sentences.push(`Desligue tudo (luz e ventilador) ${art}${roomName}.`);
-          else if (block.action?.startsWith('set_speed_')) sentences.push(`Ligue o ventilador ${art}${roomName} na velocidade ${block.action.split('_')[2]}.`);
-          else if (block.action === 'ventilation') sentences.push(`Ligue o ventilador ${art}${roomName} no modo ventilação.`);
-          else if (block.action === 'exhaustion') sentences.push(`Ligue o ventilador ${art}${roomName} no modo exaustão.`);
-          else sentences.push(`Ligue o ventilador ${art}${roomName}.`);
-        } else if (block.device_type === 'tv') {
-          if (block.action === 'power_off') sentences.push(`Desligue a TV ${art}${roomName}.`);
-          else if (block.action === 'open_app') sentences.push(`Abra o aplicativo ${block.app_name || 'Netflix'} na TV ${art}${roomName}.`);
-          else sentences.push(`Ligue a TV ${art}${roomName}.`);
-        }
-      } else if (block.category === 'climate') {
-        sentences.push(block.weather_type === 'current' ? 'Me dê a previsão do tempo atual.' : 'Me dê a previsão do tempo para o dia todo.');
-      } else if (block.category === 'news') {
-        sentences.push('Me dê um resumo das principais notícias de hoje.');
-      } else if (block.category === 'calendar') {
-        sentences.push('Faça um resumo dos meus eventos e compromissos do calendário para hoje.');
-      } else if (block.category === 'music') {
-        sentences.push(`Toque ${block.music_query || 'alguma música boa'} no Spotify.`);
-      } else if (block.category === 'web_search') {
-        if (block.search_query?.trim()) sentences.push(`Pesquise na internet sobre: ${block.search_query.trim()} e me resuma os resultados.`);
-      } else if (block.category === 'safety') {
-        if (block.safety_areas?.trim()) sentences.push(`Verifique alertas de segurança, tiroteios e trânsito nas áreas: ${block.safety_areas.trim()}.`);
-        else sentences.push(`Verifique alertas gerais de segurança e trânsito no Rio de Janeiro.`);
-      } else if (block.category === 'custom_prompt') {
-        if (block.prompt_text?.trim()) sentences.push(block.prompt_text.trim());
-      }
-    }
-    return sentences.join(' ');
   };
 
   const handleSave = async () => {
-    const finalPrompt = generatePromptFromBlocks(formData.actions_list);
-    if (!formData.name || !formData.trigger_value || !finalPrompt) return;
-    
+    const actionsPayload = blocksToMultiAction(formData.actions_list);
+    if (!formData.name.trim() || !formData.trigger_value.trim() || actionsPayload.length === 0) return;
+
+    setSaving(true);
     try {
       const payload = {
-        name: formData.name,
-        trigger_type: 'time',
-        trigger_value: formData.trigger_value,
+        name: formData.name.trim(),
+        trigger_type: formData.trigger_type,
+        trigger_value: formData.trigger_value.trim(),
         room_id: formData.room_id,
-        action_type: 'simulate_command', // Back to LLM natural language!
-        action_value: finalPrompt,
-        days_of_week: formData.days_of_week.join(','),
+        action_type: 'multi_action',
+        action_value: JSON.stringify(actionsPayload),
+        days_of_week: formData.days_of_week.sort((a, b) => a - b).join(','),
+        repeat_interval_minutes: formData.repeat_enabled ? Math.max(1, formData.repeat_interval_minutes) : null,
+        repeat_until: formData.repeat_enabled ? formData.repeat_until : null,
+        skip_holidays: formData.skip_holidays,
+        notify_whatsapp: formData.notify_whatsapp,
       };
-      const newRoutine = await api.createRoutine(payload);
-      setRoutines([newRoutine, ...routines]);
-      setFormData({ ...formData, name: '', trigger_value: '', actions_list: [], days_of_week: [0, 1, 2, 3, 4, 5, 6] });
+
+      if (editingId !== null) {
+        const updated = await api.updateRoutine(editingId, payload);
+        setRoutines((prev) => prev.map((r) => (r.id === editingId ? updated : r)));
+        setEditingId(null);
+      } else {
+        const created = await api.createRoutine(payload);
+        setRoutines((prev) => [created, ...prev]);
+      }
+      setFormData(INITIAL_FORM);
     } catch (e) {
       console.error(e);
+    } finally {
+      setSaving(false);
     }
   };
 
-  const addAction = (isSmartHome: boolean = true) => {
-    const newAction: ActionBlock = {
-      id: Math.random().toString(36).substring(2, 9),
-      category: isSmartHome ? 'smart_home' : 'climate',
-      device_type: isSmartHome ? 'light' : undefined,
-      location: formData.room_id,
+  const addAction = (category: ActionCategory) => {
+    const block: ActionBlock = {
+      id: uid(),
+      category,
+      device_type: category === 'smart_home' ? 'light' : undefined,
+      location: category === 'smart_home' ? formData.room_id : undefined,
+      action: category === 'smart_home' ? 'power_on' : undefined,
+      weather_type: category === 'climate' ? 'current' : undefined,
+      tts_content: category === 'tts' ? '' : undefined,
     };
-    setFormData({ ...formData, actions_list: [...formData.actions_list, newAction] });
+    setFormData((prev) => ({ ...prev, actions_list: [...prev.actions_list, block] }));
   };
 
   const updateAction = (id: string, updates: Partial<ActionBlock>) => {
-    setFormData({
-      ...formData,
-      actions_list: formData.actions_list.map(a => {
-        if (a.id === id) {
-           const merged = { ...a, ...updates };
-           if (updates.device_type) {
-              const dt = updates.device_type as keyof typeof HOUSE_DEVICES;
-              if (HOUSE_DEVICES[dt] && !HOUSE_DEVICES[dt].includes(merged.location as any)) {
-                 merged.location = HOUSE_DEVICES[dt][0];
-              }
-           }
-           return merged;
+    setFormData((prev) => ({
+      ...prev,
+      actions_list: prev.actions_list.map((a) => {
+        if (a.id !== id) return a;
+        const merged = { ...a, ...updates };
+        if (updates.device_type) {
+          const dt = updates.device_type as keyof typeof HOUSE_DEVICES;
+          if (HOUSE_DEVICES[dt] && !HOUSE_DEVICES[dt].includes(merged.location as any)) {
+            merged.location = HOUSE_DEVICES[dt][0];
+          }
         }
-        return a;
-      })
-    });
+        return merged;
+      }),
+    }));
   };
 
   const removeAction = (id: string) => {
-    setFormData({
-      ...formData,
-      actions_list: formData.actions_list.filter(a => a.id !== id)
-    });
+    setFormData((prev) => ({
+      ...prev,
+      actions_list: prev.actions_list.filter((a) => a.id !== id),
+    }));
   };
+
+  const canSave =
+    formData.name.trim().length > 0 &&
+    formData.trigger_value.trim().length > 0 &&
+    blocksToMultiAction(formData.actions_list).length > 0 &&
+    !saving;
 
   return (
     <div className="relative flex flex-col gap-4 md:gap-5 pb-28 md:pb-10">
-      <Modal open={showHelp} onClose={() => setShowHelp(false)} title="Como montar rotinas inteligentes?" maxWidth="max-w-md">
+      <Modal open={showHelp} onClose={() => setShowHelp(false)} title="Como funciona o novo motor de rotinas?" maxWidth="max-w-md">
         <ul className="space-y-3 text-sm text-[color:var(--text-secondary)]">
-          <li><strong className="text-[color:var(--text-primary)]">Super Prompt:</strong> O Alfredo junta todos os blocos que você adicionar e converte em um único super-comando para a Inteligência Artificial executar na sequência.</li>
-          <li><strong className="text-[color:var(--text-primary)]">Todos os Sistemas:</strong> Você pode mesclar Casa Inteligente, Notícias, Spotify, Clima, etc. Tudo em uma rotina só!</li>
+          <li>
+            <strong className="text-[color:var(--text-primary)]">Execução Direta (sem LLM):</strong> Blocos de{' '}
+            <em>Falar mensagem (TTS)</em> e <em>Casa Inteligente</em> rodam em &lt;1s sem depender do Gemini.
+          </li>
+          <li>
+            <strong className="text-[color:var(--text-primary)]">Repetição / Insistência:</strong> Uma única rotina pode
+            repetir o aviso (ex.: a cada 2 min até 07:12). Para parar no meio, basta dizer{' '}
+            <em>"Alfredo, pula a rotina de hoje"</em> ou clicar em <strong>Pular hoje</strong>.
+          </li>
+          <li>
+            <strong className="text-[color:var(--text-primary)]">Ignorar Feriados:</strong> Pula automaticamente feriados
+            nacionais do Brasil + feriados do RJ (São Sebastião e São Jorge).
+          </li>
         </ul>
       </Modal>
 
       <SectionHeading
         eyebrow="Automação"
-        title="Construtor Universal de Rotinas"
-        subtitle="Monte sua rotina encadeando blocos visuais. O Alfredo irá compor o prompt perfeito e executar todas as habilidades em sequência!"
-        action={<StatusPulse label="Agendamento ativo" tone="success" />}
+        title="Motor de Rotinas Inteligentes"
+        subtitle="Repetição nativa, calendário de feriados, pôr do sol, execução instantânea sem LLM e cancelamento só por hoje."
+        action={<StatusPulse label="Scheduler v2 ativo" tone="success" />}
       />
 
       <div className="grid gap-5 xl:grid-cols-[1.05fr_0.95fr]">
+        {/* ── COLUNA ESQUERDA: LISTA DE ROTINAS ── */}
         <div className="alfredo-card flex min-h-0 flex-col p-5 md:p-6">
           <SectionHeading
             eyebrow="Minhas rotinas"
-            title="Rotinas Ativas"
-            subtitle="Aqui estão os super-comandos que o Alfredo vai executar."
+            title={`Rotinas (${routines.length})`}
+            subtitle="Edite, teste, pause ou pule apenas o disparo de hoje."
             action={
               <button onClick={() => setShowHelp(true)} className="alfredo-pill border-white/10 bg-white/[0.03] text-[color:var(--text-secondary)]">
                 <HelpCircle className="h-3.5 w-3.5" />
@@ -248,34 +501,101 @@ export function RoutinesTab() {
               />
             ) : (
               routines.map((rt) => (
-                <div key={rt.id} className={cn('alfredo-card p-4 transition-all', !rt.is_active && 'opacity-50 grayscale')}>
-                  <div className="flex items-start justify-between gap-4">
+                <div
+                  key={rt.id}
+                  className={cn(
+                    'alfredo-card p-4 transition-all',
+                    !rt.is_active && 'opacity-55 grayscale',
+                    editingId === rt.id && 'ring-1 ring-brass-400/60 bg-brass-500/[0.06]'
+                  )}
+                >
+                  <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-3">
-                        <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-brass-500/10 text-brass-300">
-                          <Clock className="h-5 w-5" />
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-brass-500/10 text-brass-300">
+                          {rt.trigger_type === 'sunset_offset' ? <Sunset className="h-5 w-5" /> : <Clock className="h-5 w-5" />}
                         </div>
                         <div className="min-w-0">
                           <h3 className="truncate text-[15px] font-semibold text-[color:var(--text-primary)]">{rt.name}</h3>
-                          <p className="mt-1 text-[13px] text-[color:var(--text-secondary)]">
-                            {ROOM_LABELS[rt.room_id as keyof typeof ROOM_LABELS] || rt.room_id} · {rt.trigger_value}
+                          <p className="mt-0.5 text-[12px] text-[color:var(--text-secondary)]">
+                            {ROOM_LABELS[rt.room_id as keyof typeof ROOM_LABELS] || rt.room_id} ·{' '}
+                            {rt.trigger_type === 'sunset_offset' ? `Pôr do sol (${rt.trigger_value})` : rt.trigger_value}
+                            {rt.repeat_interval_minutes && rt.repeat_until
+                              ? ` · a cada ${rt.repeat_interval_minutes}m até ${rt.repeat_until}`
+                              : ''}
                           </p>
                         </div>
                       </div>
 
-                      <p className="mt-4 rounded-2xl border border-white/5 bg-black/20 px-4 py-3 text-[13px] italic leading-relaxed text-brass-200/70 truncate">
-                        "{rt.action_value}"
+                      <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span className="rounded-lg border border-white/10 bg-white/[0.03] px-2 py-0.5 text-zinc-300">
+                          {formatDaysLabel(rt.days_of_week)}
+                        </span>
+                        {rt.next_run_label && (
+                          <span className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-emerald-300">
+                            Próximo: {rt.next_run_label}
+                          </span>
+                        )}
+                        {rt.skip_holidays && (
+                          <span className="inline-flex items-center gap-1 rounded-lg border border-sky-500/25 bg-sky-500/10 px-2 py-0.5 text-sky-300">
+                            <CalendarOff className="h-3 w-3" /> Sem feriados
+                          </span>
+                        )}
+                        {rt.notify_whatsapp && (
+                          <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-emerald-300">
+                            <MessageCircle className="h-3 w-3" /> WhatsApp
+                          </span>
+                        )}
+                        {rt.is_skipped_today && (
+                          <span className="rounded-lg border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 font-semibold text-amber-300">
+                            Pulada hoje
+                          </span>
+                        )}
+                      </div>
+
+                      <p className="mt-3 rounded-xl border border-white/5 bg-black/20 px-3.5 py-2.5 text-[12.5px] leading-relaxed text-brass-200/80 line-clamp-2">
+                        {summarizeRoutineActions(rt)}
                       </p>
                     </div>
 
-                    <div className="flex shrink-0 flex-col gap-2">
-                      <button onClick={() => handleToggle(rt.id)} className="w-full">
+                    <div className="flex shrink-0 flex-col gap-1.5">
+                      <button onClick={() => handleToggle(rt.id)} className="w-full" title="Pausar/Ativar rotina">
                         <StatusPulse label={rt.is_active ? 'Ativa' : 'Pausada'} tone={rt.is_active ? 'success' : 'warning'} />
                       </button>
-                      <button onClick={() => handleTest(rt.id)} className="alfredo-pill justify-center border-white/10 bg-white/[0.03] text-[color:var(--text-secondary)]">
-                        <Play className="h-3.5 w-3.5" />
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          onClick={() => handleEdit(rt)}
+                          title="Editar rotina"
+                          className="alfredo-pill justify-center border-white/10 bg-white/[0.03] px-2.5 text-zinc-200 hover:border-brass-400/40 hover:text-brass-300"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          onClick={() => handleTest(rt.id)}
+                          title="Testar agora"
+                          className="alfredo-pill justify-center border-white/10 bg-white/[0.03] px-2.5 text-zinc-200 hover:border-emerald-400/40 hover:text-emerald-300"
+                        >
+                          <Play className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <button
+                        onClick={() => handleSkipToday(rt.id)}
+                        title={rt.is_skipped_today ? 'Desfazer pulo de hoje' : 'Pular somente hoje'}
+                        className={cn(
+                          'alfredo-pill justify-center text-[11px] px-2.5',
+                          rt.is_skipped_today
+                            ? 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                            : 'border-white/10 bg-white/[0.03] text-zinc-300 hover:border-amber-400/40 hover:text-amber-300'
+                        )}
+                      >
+                        <SkipForward className="h-3.5 w-3.5" />
+                        {rt.is_skipped_today ? 'Reativar hoje' : 'Pular hoje'}
                       </button>
-                      <button onClick={() => handleDelete(rt.id)} className="alfredo-pill justify-center border-rose-500/20 bg-rose-500/10 text-rose-400">
+                      <button
+                        onClick={() => handleDelete(rt.id)}
+                        title="Excluir rotina"
+                        className="alfredo-pill justify-center border-rose-500/20 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20"
+                      >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
@@ -286,28 +606,86 @@ export function RoutinesTab() {
           </div>
         </div>
 
+        {/* ── COLUNA DIREITA: CRIAR / EDITAR ROTINA ── */}
         <div className="flex min-h-0 flex-col gap-5">
           <div className="alfredo-card p-5 md:p-6">
             <div className="flex items-center justify-between gap-4">
               <div>
-                <div className="alfredo-section-label">NOVA ROTINA</div>
-                <h2 className="mt-2 text-[18px] font-semibold text-[color:var(--text-primary)]">Montador de Prompt</h2>
+                <div className="alfredo-section-label">{editingId ? `EDITANDO #${editingId}` : 'NOVA ROTINA'}</div>
+                <h2 className="mt-1 text-[18px] font-semibold text-[color:var(--text-primary)]">
+                  {editingId ? 'Editar Rotina' : 'Construtor de Rotinas'}
+                </h2>
               </div>
+              {editingId && (
+                <button
+                  onClick={handleCancelEdit}
+                  className="alfredo-pill border-white/10 bg-white/[0.04] text-xs text-zinc-300 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" /> Cancelar
+                </button>
+              )}
             </div>
 
             <div className="mt-5 flex flex-col gap-4">
               <div>
                 <label className="alfredo-section-label">NOME DA ROTINA</label>
-                <input value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} type="text" placeholder="Ex: Bom dia Alfredo" className="alfredo-input mt-1" />
+                <input
+                  value={formData.name}
+                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                  type="text"
+                  placeholder="Ex: Lanche da Laura"
+                  className="alfredo-input mt-1"
+                />
               </div>
-              <div className="grid grid-cols-2 gap-4">
+
+              {/* Tipo de Gatilho + Horário/Offset + Satélite */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="alfredo-section-label">HORÁRIO</label>
-                  <input value={formData.trigger_value} onChange={(e) => setFormData({ ...formData, trigger_value: e.target.value })} type="time" className="alfredo-input mt-1" />
+                  <label className="alfredo-section-label">GATILHO</label>
+                  <select
+                    value={formData.trigger_type}
+                    onChange={(e) => {
+                      const t = e.target.value as 'time' | 'sunset_offset';
+                      setFormData({
+                        ...formData,
+                        trigger_type: t,
+                        trigger_value: t === 'sunset_offset' ? '-15m' : '07:00',
+                      });
+                    }}
+                    className="alfredo-input mt-1 cursor-pointer"
+                  >
+                    <option value="time">Horário fixo</option>
+                    <option value="sunset_offset">Pôr do sol</option>
+                  </select>
                 </div>
                 <div>
-                  <label className="alfredo-section-label">SATÉLITE QUE VAI FALAR</label>
-                  <select value={formData.room_id} onChange={(e) => setFormData({ ...formData, room_id: e.target.value })} className="alfredo-input mt-1 appearance-none cursor-pointer">
+                  <label className="alfredo-section-label">
+                    {formData.trigger_type === 'sunset_offset' ? 'OFFSET (EX: -15m)' : 'HORÁRIO'}
+                  </label>
+                  {formData.trigger_type === 'sunset_offset' ? (
+                    <input
+                      value={formData.trigger_value}
+                      onChange={(e) => setFormData({ ...formData, trigger_value: e.target.value })}
+                      type="text"
+                      placeholder="-15m ou +10m"
+                      className="alfredo-input mt-1"
+                    />
+                  ) : (
+                    <input
+                      value={formData.trigger_value}
+                      onChange={(e) => setFormData({ ...formData, trigger_value: e.target.value })}
+                      type="time"
+                      className="alfredo-input mt-1"
+                    />
+                  )}
+                </div>
+                <div>
+                  <label className="alfredo-section-label">SATÉLITE</label>
+                  <select
+                    value={formData.room_id}
+                    onChange={(e) => setFormData({ ...formData, room_id: e.target.value })}
+                    className="alfredo-input mt-1 cursor-pointer"
+                  >
                     <option value={ROOM_IDS.LIVING}>Sala de Estar</option>
                     <option value={ROOM_IDS.BEDROOM}>Quarto</option>
                     <option value={ROOM_IDS.LAURA}>Quarto da Laura</option>
@@ -315,27 +693,54 @@ export function RoutinesTab() {
                   </select>
                 </div>
               </div>
+
+              {/* Dias da semana + Presets */}
               <div>
-                <label className="alfredo-section-label">DIAS DA SEMANA</label>
-                <div className="mt-2 grid grid-cols-7 gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="alfredo-section-label">DIAS DA SEMANA</label>
+                  <div className="flex gap-1.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setFormData({ ...formData, days_of_week: [0, 1, 2, 3, 4, 5, 6] })}
+                      className="rounded-md border border-white/10 bg-white/[0.03] px-2 py-0.5 text-zinc-300 hover:border-brass-400/40"
+                    >
+                      Todos
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFormData({ ...formData, days_of_week: [1, 2, 3, 4, 5] })}
+                      className="rounded-md border border-white/10 bg-white/[0.03] px-2 py-0.5 text-zinc-300 hover:border-brass-400/40"
+                    >
+                      Seg–Sex
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFormData({ ...formData, days_of_week: [0, 6] })}
+                      className="rounded-md border border-white/10 bg-white/[0.03] px-2 py-0.5 text-zinc-300 hover:border-brass-400/40"
+                    >
+                      Fim de sem.
+                    </button>
+                  </div>
+                </div>
+                <div className="mt-2 grid grid-cols-7 gap-1.5">
                   {DAYS.map((day) => {
-                    const isSelected = formData.days_of_week.includes(day.value);
+                    const active = formData.days_of_week.includes(day.value);
                     return (
                       <button
                         key={day.value}
+                        type="button"
                         onClick={() => {
-                          const newDays = isSelected
+                          const next = active
                             ? formData.days_of_week.filter((d) => d !== day.value)
-                            : [...formData.days_of_week, day.value].sort();
-                          setFormData({ ...formData, days_of_week: newDays });
+                            : [...formData.days_of_week, day.value];
+                          if (next.length > 0) setFormData({ ...formData, days_of_week: next });
                         }}
                         className={cn(
-                          'h-9 rounded-xl border text-xs font-semibold transition-colors',
-                          isSelected
-                            ? 'border-brass-500/30 bg-brass-500/15 text-brass-300'
-                            : 'border-white/5 bg-white/[0.03] text-[color:var(--text-tertiary)] hover:bg-white/[0.05]'
+                          'h-9 rounded-xl border text-xs font-semibold transition',
+                          active
+                            ? 'border-brass-400/60 bg-brass-500/20 text-brass-200'
+                            : 'border-white/10 bg-white/[0.02] text-zinc-500 hover:text-zinc-300'
                         )}
-                        aria-label={`${day.label}${isSelected ? ' (selecionado)' : ''}`}
                       >
                         {day.label}
                       </button>
@@ -344,153 +749,299 @@ export function RoutinesTab() {
                 </div>
               </div>
 
-              <div className="mt-2 border-t border-white/5 pt-4">
-                <label className="alfredo-section-label mb-3 block">BLOCOS / SKILLS ({formData.actions_list.length})</label>
-                <div className="space-y-3">
-                  {formData.actions_list.map((action, idx) => (
-                    <div key={action.id} className="alfredo-card p-4 relative flex flex-col gap-3 border border-white/10 bg-white/[0.02]">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-brass-400">Ação {idx + 1}</span>
-                        <button onClick={() => removeAction(action.id)} className="text-rose-400/70 hover:text-rose-400 transition-colors">
+              {/* Opções inteligentes: Repetição, Feriados, WhatsApp */}
+              <div className="space-y-2.5 rounded-2xl border border-white/[0.07] bg-black/20 p-3.5">
+                <label className="flex items-center justify-between gap-3 cursor-pointer text-xs text-zinc-200">
+                  <span className="inline-flex items-center gap-2">
+                    <Repeat className="h-3.5 w-3.5 text-brass-300" />
+                    Repetir aviso até eu cancelar (insistência)
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={formData.repeat_enabled}
+                    onChange={(e) => setFormData({ ...formData, repeat_enabled: e.target.checked })}
+                    className="h-4 w-4 accent-amber-400"
+                  />
+                </label>
+                {formData.repeat_enabled && (
+                  <div className="grid grid-cols-2 gap-3 pt-1">
+                    <div>
+                      <label className="text-[10px] uppercase tracking-wider text-zinc-400">A cada (min)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={60}
+                        value={formData.repeat_interval_minutes}
+                        onChange={(e) =>
+                          setFormData({ ...formData, repeat_interval_minutes: Number(e.target.value) || 2 })
+                        }
+                        className="alfredo-input mt-1 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] uppercase tracking-wider text-zinc-400">Repetir até</label>
+                      <input
+                        type="time"
+                        value={formData.repeat_until}
+                        onChange={(e) => setFormData({ ...formData, repeat_until: e.target.value })}
+                        className="alfredo-input mt-1 py-1.5 text-xs"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <label className="flex items-center justify-between gap-3 cursor-pointer text-xs text-zinc-200 pt-1 border-t border-white/5">
+                  <span className="inline-flex items-center gap-2">
+                    <CalendarOff className="h-3.5 w-3.5 text-sky-300" />
+                    Ignorar feriados (Brasil + RJ)
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={formData.skip_holidays}
+                    onChange={(e) => setFormData({ ...formData, skip_holidays: e.target.checked })}
+                    className="h-4 w-4 accent-amber-400"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between gap-3 cursor-pointer text-xs text-zinc-200 pt-1 border-t border-white/5">
+                  <span className="inline-flex items-center gap-2">
+                    <MessageCircle className="h-3.5 w-3.5 text-emerald-300" />
+                    Também enviar aviso no WhatsApp
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={formData.notify_whatsapp}
+                    onChange={(e) => setFormData({ ...formData, notify_whatsapp: e.target.checked })}
+                    className="h-4 w-4 accent-amber-400"
+                  />
+                </label>
+              </div>
+
+              {/* Blocos de Ação */}
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="alfredo-section-label">AÇÕES DA ROTINA</label>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => addAction('tts')}
+                      className="alfredo-pill border-emerald-500/25 bg-emerald-500/10 text-[11px] text-emerald-300"
+                    >
+                      <Volume2 className="h-3 w-3" /> + Fala direta
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => addAction('smart_home')}
+                      className="alfredo-pill border-brass-500/25 bg-brass-500/10 text-[11px] text-brass-300"
+                    >
+                      <Zap className="h-3 w-3" /> + Casa Inteligente
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => addAction('climate')}
+                      className="alfredo-pill border-sky-500/25 bg-sky-500/10 text-[11px] text-sky-300"
+                    >
+                      <PlusCircle className="h-3 w-3" /> + Habilidade IA
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mt-3 flex flex-col gap-2.5">
+                  {formData.actions_list.length === 0 && (
+                    <div className="rounded-xl border border-dashed border-white/10 p-4 text-center text-xs text-zinc-400">
+                      Adicione pelo menos 1 bloco acima (ex.: Fala direta ou Casa Inteligente).
+                    </div>
+                  )}
+
+                  {formData.actions_list.map((action) => (
+                    <div key={action.id} className="rounded-2xl border border-white/10 bg-black/25 p-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <select
+                          value={action.category}
+                          onChange={(e) =>
+                            updateAction(action.id, {
+                              category: e.target.value as ActionCategory,
+                              device_type: e.target.value === 'smart_home' ? 'light' : undefined,
+                            })
+                          }
+                          className="alfredo-input py-1.5 text-xs flex-1"
+                        >
+                          <option value="tts">🔊 Falar mensagem (TTS direto · sem IA)</option>
+                          <option value="smart_home">⚡ Casa Inteligente (direto · sem IA)</option>
+                          <option value="climate">🌤️ Clima / Previsão</option>
+                          <option value="news">📰 Notícias do dia</option>
+                          <option value="calendar">📅 Resumo da Agenda</option>
+                          <option value="music">🎵 Tocar no Spotify</option>
+                          <option value="web_search">🔎 Pesquisa na Web</option>
+                          <option value="safety">🚨 Alertas / Trânsito RJ</option>
+                          <option value="custom_prompt">💬 Prompt livre para IA</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => removeAction(action.id)}
+                          className="rounded-lg p-1.5 text-zinc-400 hover:bg-rose-500/15 hover:text-rose-400"
+                        >
                           <X className="h-4 w-4" />
                         </button>
                       </div>
-                      
-                      {action.category !== 'smart_home' && (
-                        <select value={action.category} onChange={(e) => updateAction(action.id, { category: e.target.value as any })} className="alfredo-input py-2 text-sm appearance-none cursor-pointer border-brass-500/20 text-brass-100">
-                          <option value="climate">Clima & Previsão</option>
-                          <option value="news">Notícias do Dia</option>
-                          <option value="calendar">Calendário & Eventos</option>
-                          <option value="music">Tocar Música (Spotify)</option>
-                          <option value="web_search">Pesquisa na Internet</option>
-                          <option value="safety">Segurança e Rotas (Rio)</option>
-                          <option value="custom_prompt">Comando Livre (Qualquer Skill)</option>
-                        </select>
+
+                      {action.category === 'tts' && (
+                        <input
+                          type="text"
+                          value={action.tts_content || ''}
+                          onChange={(e) => updateAction(action.id, { tts_content: e.target.value })}
+                          placeholder="Ex: Está na hora de sair para a escola. Não esqueça o lanche da Laura."
+                          className="alfredo-input py-2 text-xs"
+                        />
                       )}
 
                       {action.category === 'smart_home' && (
-                        <div className="flex flex-col space-y-2">
-                          <select value={action.location || formData.room_id} onChange={(e) => updateAction(action.id, { location: e.target.value, device_type: undefined, action: undefined })} className="alfredo-input py-2 text-sm appearance-none cursor-pointer">
-                            <option value={ROOM_IDS.LIVING}>{ROOM_LABELS[ROOM_IDS.LIVING]}</option>
-                            <option value={ROOM_IDS.BEDROOM}>{ROOM_LABELS[ROOM_IDS.BEDROOM]}</option>
-                            <option value={ROOM_IDS.LAURA}>{ROOM_LABELS[ROOM_IDS.LAURA]}</option>
-                            <option value={ROOM_IDS.OFFICE}>{ROOM_LABELS[ROOM_IDS.OFFICE]}</option>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <select
+                            value={action.location || formData.room_id}
+                            onChange={(e) => updateAction(action.id, { location: e.target.value })}
+                            className="alfredo-input py-1.5 text-xs"
+                          >
+                            <option value={ROOM_IDS.LIVING}>Sala de Estar</option>
+                            <option value={ROOM_IDS.BEDROOM}>Quarto</option>
+                            <option value={ROOM_IDS.LAURA}>Quarto da Laura</option>
+                            <option value={ROOM_IDS.OFFICE}>Escritório</option>
+                          </select>
+                          <select
+                            value={action.device_type || 'light'}
+                            onChange={(e) => updateAction(action.id, { device_type: e.target.value as any })}
+                            className="alfredo-input py-1.5 text-xs"
+                          >
+                            {HOUSE_DEVICES.light.includes((action.location as any) || formData.room_id) && (
+                              <option value="light">Luz</option>
+                            )}
+                            {HOUSE_DEVICES.fan.includes((action.location as any) || formData.room_id) && (
+                              <option value="fan">Ventilador</option>
+                            )}
+                            {HOUSE_DEVICES.tv.includes((action.location as any) || formData.room_id) && (
+                              <option value="tv">TV</option>
+                            )}
+                          </select>
+                          <select
+                            value={action.action || 'power_on'}
+                            onChange={(e) => updateAction(action.id, { action: e.target.value })}
+                            className="alfredo-input py-1.5 text-xs"
+                          >
+                            <option value="power_on">Ligar</option>
+                            <option value="power_off">Desligar</option>
+                            {action.device_type === 'light' && (action.location || formData.room_id) === ROOM_IDS.OFFICE && (
+                              <option value="change_color">Mudar cor / temp</option>
+                            )}
+                            {action.device_type === 'fan' && (
+                              <>
+                                <option value="set_speed_1">Velocidade 1</option>
+                                <option value="set_speed_3">Velocidade 3</option>
+                                <option value="set_speed_6">Velocidade 6</option>
+                                <option value="ventilation">Ventilação</option>
+                                <option value="exhaustion">Exaustão</option>
+                              </>
+                            )}
+                            {action.device_type === 'tv' && <option value="open_app">Abrir App</option>}
                           </select>
 
-                          <select value={action.device_type || ''} onChange={(e) => updateAction(action.id, { device_type: e.target.value as any, action: undefined })} className="alfredo-input py-2 text-sm appearance-none cursor-pointer">
-                            <option value="" disabled>Selecione um dispositivo...</option>
-                            {HOUSE_DEVICES.light.includes(action.location as string || formData.room_id) && <option value="light">Luz Inteligente</option>}
-                            {HOUSE_DEVICES.fan.includes(action.location as string || formData.room_id) && <option value="fan">Ventilador de Teto (c/ Luz)</option>}
-                            {HOUSE_DEVICES.tv.includes(action.location as string || formData.room_id) && <option value="tv">Televisão</option>}
-                          </select>
-
-                          {action.device_type === 'light' && (
-                            <div className="grid grid-cols-1 gap-2">
-                              <select value={action.action || 'power_on'} onChange={(e) => updateAction(action.id, { action: e.target.value })} className="alfredo-input py-2 text-sm appearance-none cursor-pointer">
-                                <option value="power_on">Ligar Luz</option>
-                                <option value="power_off">Desligar Luz</option>
-                                <option value="change_color">Mudar Cor (Cores e Tons)</option>
-                              </select>
-                              {action.action === 'change_color' && (
-                                <input value={action.color_name || ''} onChange={(e) => updateAction(action.id, { color_name: e.target.value })} type="text" placeholder="Ex: azul, verde, branco quente..." className="alfredo-input py-2 text-sm w-full" />
-                              )}
-                            </div>
+                          {action.device_type === 'light' && action.action === 'change_color' && (
+                            <input
+                              type="text"
+                              value={action.color_name || ''}
+                              onChange={(e) => updateAction(action.id, { color_name: e.target.value })}
+                              placeholder="Ex: quente, fria, azul, roxo"
+                              className="alfredo-input py-1.5 text-xs sm:col-span-2"
+                            />
                           )}
-
-                          {action.device_type === 'fan' && (
-                            <select value={action.action || 'power_on'} onChange={(e) => updateAction(action.id, { action: e.target.value })} className="alfredo-input py-2 text-sm appearance-none cursor-pointer">
-                              <option value="power_on">Ligar (Ventilador)</option>
-                              <option value="power_off">Desligar (Apenas Ventilador)</option>
-                              <option value="turn_on_light">Ligar (Apenas Luz do Ventilador)</option>
-                              <option value="turn_off_light">Desligar (Apenas Luz do Ventilador)</option>
-                              <option value="turn_off_all">Desligar Tudo (Luz e Ventilador)</option>
-                              <option value="set_speed_1">Velocidade 1 (Mínima)</option>
-                              <option value="set_speed_2">Velocidade 2</option>
-                              <option value="set_speed_3">Velocidade 3</option>
-                              <option value="set_speed_4">Velocidade 4</option>
-                              <option value="set_speed_5">Velocidade 5</option>
-                              <option value="set_speed_6">Velocidade 6 (Máxima)</option>
-                              <option value="ventilation">Modo Ventilação</option>
-                              <option value="exhaustion">Modo Exaustão</option>
-                            </select>
+                          {action.device_type === 'light' && (action.location || formData.room_id) === ROOM_IDS.OFFICE && action.action !== 'power_off' && (
+                            <input
+                              type="number"
+                              min={1}
+                              max={100}
+                              value={action.brightness_pct ?? ''}
+                              onChange={(e) =>
+                                updateAction(action.id, {
+                                  brightness_pct: e.target.value ? Number(e.target.value) : undefined,
+                                })
+                              }
+                              placeholder="Força % (opcional)"
+                              className="alfredo-input py-1.5 text-xs"
+                            />
                           )}
-
-                          {action.device_type === 'tv' && (
-                            <div className="grid grid-cols-1 gap-2">
-                              <select value={action.action || 'power_on'} onChange={(e) => updateAction(action.id, { action: e.target.value })} className="alfredo-input py-2 text-sm appearance-none cursor-pointer">
-                                <option value="power_on">Ligar TV</option>
-                                <option value="power_off">Desligar TV</option>
-                                <option value="open_app">Abrir App Específico</option>
-                              </select>
-                              {action.action === 'open_app' && (
-                                <input value={action.app_name || ''} onChange={(e) => updateAction(action.id, { app_name: e.target.value })} type="text" placeholder="Ex: Netflix, Youtube, Disney" className="alfredo-input py-2 text-sm w-full" />
-                              )}
-                            </div>
+                          {action.device_type === 'tv' && action.action === 'open_app' && (
+                            <input
+                              type="text"
+                              value={action.app_name || ''}
+                              onChange={(e) => updateAction(action.id, { app_name: e.target.value })}
+                              placeholder="Ex: Netflix, YouTube"
+                              className="alfredo-input py-1.5 text-xs sm:col-span-3"
+                            />
                           )}
                         </div>
                       )}
 
                       {action.category === 'climate' && (
-                        <select value={action.weather_type || 'current'} onChange={(e) => updateAction(action.id, { weather_type: e.target.value as any })} className="alfredo-input py-2 text-sm appearance-none cursor-pointer">
-                          <option value="current">Tempo Atual (Agora)</option>
-                          <option value="forecast">Previsão (Restante do Dia)</option>
+                        <select
+                          value={action.weather_type || 'current'}
+                          onChange={(e) => updateAction(action.id, { weather_type: e.target.value as any })}
+                          className="alfredo-input py-1.5 text-xs"
+                        >
+                          <option value="current">Clima atual</option>
+                          <option value="forecast">Previsão do dia todo</option>
                         </select>
                       )}
 
                       {action.category === 'music' && (
-                         <input value={action.music_query || ''} onChange={(e) => updateAction(action.id, { music_query: e.target.value })} type="text" placeholder="Ex: playlist jazz, The Beatles..." className="alfredo-input py-2 text-sm" />
+                        <input
+                          type="text"
+                          value={action.music_query || ''}
+                          onChange={(e) => updateAction(action.id, { music_query: e.target.value })}
+                          placeholder="Ex: playlist relaxante ou artista"
+                          className="alfredo-input py-1.5 text-xs"
+                        />
                       )}
 
                       {action.category === 'web_search' && (
-                         <input value={action.search_query || ''} onChange={(e) => updateAction(action.id, { search_query: e.target.value })} type="text" placeholder="Ex: Cotação do Dólar hoje, Jogo do Brasil..." className="alfredo-input py-2 text-sm" />
+                        <input
+                          type="text"
+                          value={action.search_query || ''}
+                          onChange={(e) => updateAction(action.id, { search_query: e.target.value })}
+                          placeholder="O que pesquisar?"
+                          className="alfredo-input py-1.5 text-xs"
+                        />
                       )}
 
                       {action.category === 'safety' && (
-                         <input value={action.safety_areas || ''} onChange={(e) => updateAction(action.id, { safety_areas: e.target.value })} type="text" placeholder="Locais (Ex: Avenida Brasil, Tijuca, Linha Amarela...)" className="alfredo-input py-2 text-sm" />
+                        <input
+                          type="text"
+                          value={action.safety_areas || ''}
+                          onChange={(e) => updateAction(action.id, { safety_areas: e.target.value })}
+                          placeholder="Áreas (ex: Copacabana, Linha Vermelha)"
+                          className="alfredo-input py-1.5 text-xs"
+                        />
                       )}
 
                       {action.category === 'custom_prompt' && (
-                        <textarea 
-                           value={action.prompt_text || ''} 
-                           onChange={(e) => updateAction(action.id, { prompt_text: e.target.value })} 
-                           placeholder="Digite qualquer comando como se falasse com o Alfredo. Ex: Crie uma rotina de treino pra mim hoje." 
-                           className="alfredo-input py-2 text-sm resize-none h-20" 
+                        <textarea
+                          rows={2}
+                          value={action.prompt_text || ''}
+                          onChange={(e) => updateAction(action.id, { prompt_text: e.target.value })}
+                          placeholder="Escreva qualquer instrução para o Alfredo..."
+                          className="alfredo-input py-2 text-xs"
                         />
                       )}
                     </div>
                   ))}
-                  
-                  <div className="grid grid-cols-2 gap-2 mt-2">
-                    <button onClick={() => addAction(true)} className="alfredo-pill w-full justify-center border-dashed border-white/20 text-[color:var(--text-secondary)] hover:bg-white/[0.05] transition-colors">
-                      <PlusCircle className="h-4 w-4" />
-                      Adicionar Ação de Casa
-                    </button>
-                    <button onClick={() => addAction(false)} className="alfredo-pill w-full justify-center border-dashed border-white/20 text-[color:var(--text-secondary)] hover:bg-white/[0.05] transition-colors">
-                      <Sparkles className="h-4 w-4" />
-                      Adicionar Skill / Lógica
-                    </button>
-                  </div>
                 </div>
               </div>
 
-              {formData.actions_list.length > 0 && (
-                <div className="mt-2 bg-black/40 rounded-xl p-4 border border-white/5">
-                   <div className="flex items-center gap-2 mb-2">
-                     <MessageSquare className="h-4 w-4 text-brass-400" />
-                     <span className="text-xs font-bold text-brass-400">PROMPT GERADO</span>
-                   </div>
-                   <p className="text-sm text-brass-100/80 leading-relaxed italic">
-                     "{generatePromptFromBlocks(formData.actions_list)}"
-                   </p>
-                </div>
-              )}
-
               <button
+                type="button"
                 onClick={handleSave}
-                disabled={formData.actions_list.length === 0}
-                className="alfredo-pill mt-4 justify-center border-brass-500/25 bg-brass-500 text-[color:var(--bg-base)] shadow-[0_0_24px_rgba(212,162,78,0.18)] disabled:opacity-50 disabled:cursor-not-allowed"
+                disabled={!canSave}
+                className="w-full rounded-2xl bg-brass-400 px-5 py-3 text-sm font-bold text-zinc-950 transition hover:bg-brass-300 active:scale-[0.99] disabled:opacity-40"
               >
-                SALVAR ROTINA
+                {saving ? 'Salvando...' : editingId ? 'Salvar Alterações' : 'Criar Rotina'}
               </button>
             </div>
           </div>

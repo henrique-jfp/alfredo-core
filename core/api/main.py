@@ -99,6 +99,17 @@ try:
             conn.execute(text("ALTER TABLE events ADD COLUMN source VARCHAR DEFAULT 'LOCAL' NOT NULL"))
         except Exception:
             pass
+        for _col_sql in (
+            "ALTER TABLE routines ADD COLUMN repeat_interval_minutes INTEGER",
+            "ALTER TABLE routines ADD COLUMN repeat_until VARCHAR",
+            "ALTER TABLE routines ADD COLUMN skip_holidays BOOLEAN DEFAULT 0",
+            "ALTER TABLE routines ADD COLUMN skipped_date VARCHAR",
+            "ALTER TABLE routines ADD COLUMN notify_whatsapp BOOLEAN DEFAULT 0",
+        ):
+            try:
+                conn.execute(text(_col_sql))
+            except Exception:
+                pass
         conn.commit()
 except Exception as e:
     logging.getLogger("alfredo.startup").error(f"Erro na migração do banco: {e}")

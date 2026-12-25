@@ -449,41 +449,93 @@ class SchedulerManager:
             logger.warning(f"Falha ao obter horário do pôr do sol: {e}")
             return None
 
+    @staticmethod
+    def _hhmm_to_minutes(hhmm: str) -> int | None:
+        try:
+            h, m = (hhmm or "").strip().split(":")
+            hi, mi = int(h), int(m)
+            if 0 <= hi <= 23 and 0 <= mi <= 59:
+                return hi * 60 + mi
+        except Exception:
+            pass
+        return None
+
+    @classmethod
+    def should_routine_fire(cls, routine, now: datetime, sunset_dt: datetime | None = None) -> bool:
+        """Determina se uma rotina deve disparar no minuto atual `now` (horário local).
+        Respeita: is_active, days_of_week, skipped_date, skip_holidays e janela de repetição."""
+        if not getattr(routine, "is_active", True):
+            return False
+
+        today_str = now.strftime("%Y-%m-%d")
+        if getattr(routine, "skipped_date", None) == today_str:
+            return False
+
+        current_day_str = now.strftime("%w")  # 0=Sunday, 6=Saturday
+        days_list = [d.strip() for d in (routine.days_of_week or "0,1,2,3,4,5,6").split(",")]
+        if current_day_str not in days_list:
+            return False
+
+        if getattr(routine, "skip_holidays", False):
+            from core.services.holidays_br import is_holiday_br
+            is_hol, hol_name = is_holiday_br(now.date())
+            if is_hol:
+                logger.info(f"Rotina '{routine.name}' ignorada hoje ({today_str} — feriado: {hol_name}).")
+                return False
+
+        # Calcula minuto inicial alvo
+        if routine.trigger_type == "time":
+            start_min = cls._hhmm_to_minutes(routine.trigger_value)
+        elif routine.trigger_type == "sunset_offset" and sunset_dt is not None:
+            offset_min = cls._parse_offset_minutes(routine.trigger_value)
+            target_dt = sunset_dt + timedelta(minutes=offset_min)
+            start_min = target_dt.hour * 60 + target_dt.minute
+        else:
+            return False
+
+        if start_min is None:
+            return False
+
+        current_min = now.hour * 60 + now.minute
+        repeat_interval = getattr(routine, "repeat_interval_minutes", None)
+        repeat_until = getattr(routine, "repeat_until", None)
+
+        if repeat_interval and int(repeat_interval) > 0 and repeat_until:
+            end_min = cls._hhmm_to_minutes(repeat_until)
+            if end_min is None or end_min < start_min:
+                end_min = start_min
+            if not (start_min <= current_min <= end_min):
+                return False
+            if (current_min - start_min) % int(repeat_interval) != 0:
+                return False
+            # Evita disparar duas vezes no mesmo minuto
+            if routine.last_run and routine.last_run.strftime("%Y-%m-%d %H:%M") == now.strftime("%Y-%m-%d %H:%M"):
+                return False
+            return True
+
+        # Sem repetição: dispara apenas uma vez por dia no minuto exato
+        if current_min != start_min:
+            return False
+        if routine.last_run and routine.last_run.date() == now.date():
+            return False
+        return True
+
     async def _check_routines(self):
         db: Session = SessionLocal()
         try:
             now = datetime.now(TZ)  # Horário de Brasília
-            current_time_str = now.strftime("%H:%M")
-            current_day_str = now.strftime("%w")  # 0=Sunday, 6=Saturday
-
-            time_routines = db.query(models.Routine).filter(
+            active_routines = db.query(models.Routine).filter(
                 models.Routine.is_active == True,
-                models.Routine.trigger_type == "time",
-                models.Routine.trigger_value == current_time_str
+                models.Routine.trigger_type.in_(["time", "sunset_offset"]),
             ).all()
 
-            sunset_routines = db.query(models.Routine).filter(
-                models.Routine.is_active == True,
-                models.Routine.trigger_type == "sunset_offset"
-            ).all()
-
-            due_routines = list(time_routines)
-            if sunset_routines:
+            sunset_dt = None
+            if any(r.trigger_type == "sunset_offset" for r in active_routines):
                 sunset_dt = await self._get_today_sunset(db, now)
-                if sunset_dt:
-                    for sr in sunset_routines:
-                        offset_min = self._parse_offset_minutes(sr.trigger_value)
-                        target_dt = sunset_dt + timedelta(minutes=offset_min)
-                        if target_dt.strftime("%H:%M") == current_time_str:
-                            due_routines.append(sr)
 
             has_updates = False
-            for routine in due_routines:
-                days_list = routine.days_of_week.split(",") if routine.days_of_week else ["0","1","2","3","4","5","6"]
-                if current_day_str not in days_list:
-                    continue
-
-                if routine.last_run and routine.last_run.date() == now.date():
+            for routine in active_routines:
+                if not self.should_routine_fire(routine, now, sunset_dt=sunset_dt):
                     continue
 
                 routine.last_run = now.replace(tzinfo=None)
@@ -560,34 +612,78 @@ async def execute_routine_now(routine_id: int):
                     device_type = action.get("device_type")
                     if device_type in ("light", "fan"):
                         from core.brain.skills.smart_home_skill import SmartHomeSkill
+                        from core.brain.routers.smart_home import _extract_color, _extract_color_temp
+                        from core.brain.semantic_router import normalize
                         skill = SmartHomeSkill()
-                        args = {
-                            "action": "turn_on" if action.get("state") == "on" else ("turn_off" if action.get("state") == "off" else action.get("speed")),
-                            "device_type": device_type,
-                            "target_room": action.get("location") or routine.room_id
-                        }
-                        if device_type == "fan":
-                            if action.get("speed") == "off":
+                        target_room = action.get("location") or routine.room_id
+                        act_name = action.get("action")
+                        state = action.get("state")
+
+                        if device_type == "light":
+                            args = {"device_type": "light", "target_room": target_room}
+                            if act_name == "change_color" or action.get("color_name"):
+                                cname = normalize(action.get("color_name") or "")
+                                kelvin = _extract_color_temp(cname)
+                                rgb = _extract_color(cname) if kelvin is None else None
+                                if kelvin is not None:
+                                    args["action"] = "set_color_temp"
+                                    args["color_temp"] = kelvin
+                                elif rgb is not None:
+                                    args["action"] = "set_color"
+                                    args["color"] = rgb
+                                else:
+                                    args["action"] = "turn_on"
+                                if action.get("brightness_pct") is not None:
+                                    args["brightness_pct"] = action["brightness_pct"]
+                            elif act_name == "power_off" or state == "off":
                                 args["action"] = "turn_off"
                             else:
                                 args["action"] = "turn_on"
-                                args["speed"] = action.get("speed")
-                                
+                                if action.get("brightness_pct") is not None:
+                                    args["brightness_pct"] = action["brightness_pct"]
+                        else:
+                            # Ventilador
+                            args = {"device_type": "fan", "target_room": target_room}
+                            if act_name == "turn_on_light":
+                                args = {"device_type": "light", "action": "turn_on", "target_room": target_room}
+                            elif act_name == "turn_off_light":
+                                args = {"device_type": "light", "action": "turn_off", "target_room": target_room}
+                            elif act_name == "turn_off_all":
+                                args = {"device_name": "desligar", "action": "turn_off", "target_room": target_room}
+                            elif act_name == "ventilation":
+                                args = {"device_type": "ventilation", "action": "turn_on", "target_room": target_room}
+                            elif act_name == "exhaustion":
+                                args = {"device_type": "exhaust", "action": "turn_on", "target_room": target_room}
+                            elif act_name == "power_off" or action.get("speed") == "off" or state == "off":
+                                args["action"] = "turn_off"
+                            elif act_name and act_name.startswith("set_speed_"):
+                                spd = act_name.split("_")[-1]
+                                args["action"] = "turn_on"
+                                args["device_name"] = f"ventilador {spd}"
+                            elif action.get("speed"):
+                                args["action"] = "turn_on"
+                                args["device_name"] = f"ventilador {action.get('speed')}"
+                            else:
+                                args["action"] = "turn_on"
+                                args["device_name"] = "ventilador 3"
+
                         await asyncio.to_thread(skill.execute_tool, args, context)
                         
                     elif device_type == "tv":
                         from core.brain.skills.tv_skill import TVSkill
                         skill = TVSkill()
                         args = {
-                            "action": action.get("action"), 
-                            "target_room": routine.room_id
+                            "action": action.get("action") or ("power_off" if action.get("state") == "off" else "power_on"),
+                            "target_room": action.get("location") or routine.room_id
                         }
                         if args["action"] == "open_app":
-                            args["app_name"] = action.get("app_name")
+                            args["app_name"] = action.get("app_name") or "Netflix"
                         await asyncio.to_thread(skill.execute_tool, args, context)
                         
                     elif device_type == "tts":
-                        tts_parts.append(action.get("content", ""))
+                        content = (action.get("content") or "").strip()
+                        if content:
+                            tts_parts.append(content)
                         
                     elif device_type == "command":
                         router = get_router()
@@ -600,6 +696,15 @@ async def execute_routine_now(routine_id: int):
                     response_text = ""
             except Exception as e:
                 logger.error(f"Erro ao processar multi_action: {e}")
+
+        # Notificação opcional no WhatsApp
+        if getattr(routine, "notify_whatsapp", False):
+            try:
+                from core.services import whatsapp_notifier as wa
+                wa_body = response_text.strip() or f"Rotina '{routine.name}' executada."
+                wa.send_to_residents(db, f"⏰ *{routine.name}*\n{wa_body}", category="commands")
+            except Exception as e:
+                logger.error(f"Erro ao enviar rotina '{routine.name}' no WhatsApp: {e}")
                 
         if response_text or context["ws_tasks"]:
             devices = db.query(models.Device).filter(models.Device.room_id == routine.room_id).all()

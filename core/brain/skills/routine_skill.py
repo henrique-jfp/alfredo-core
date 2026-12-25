@@ -164,6 +164,22 @@ class RoutineSkill(Skill):
                     "routine_id": {
                         "type": "integer",
                         "description": "ID da rotina para ação 'update' ou 'delete'. Se não souber o ID, liste as rotinas primeiro buscando na memória."
+                    },
+                    "repeat_interval_minutes": {
+                        "type": "integer",
+                        "description": "Opcional: intervalo em minutos para repetir o aviso até repeat_until (ex: 2 para repetir a cada 2 minutos)."
+                    },
+                    "repeat_until": {
+                        "type": "string",
+                        "description": "Opcional: horário limite HH:MM da repetição (ex: '07:12')."
+                    },
+                    "skip_holidays": {
+                        "type": "boolean",
+                        "description": "Se true, ignora automaticamente feriados nacionais e do RJ."
+                    },
+                    "notify_whatsapp": {
+                        "type": "boolean",
+                        "description": "Se true, envia a mensagem da rotina também no WhatsApp."
                     }
                 },
                 "required": ["action"]
@@ -298,6 +314,10 @@ class RoutineSkill(Skill):
                 room_id=room_id,
                 is_active=True,
                 days_of_week=days_of_week,
+                repeat_interval_minutes=kwargs.get("repeat_interval_minutes"),
+                repeat_until=kwargs.get("repeat_until"),
+                skip_holidays=bool(kwargs.get("skip_holidays", False)),
+                notify_whatsapp=bool(kwargs.get("notify_whatsapp", False)),
             )
             db.add(nova_rotina)
             db.commit()
@@ -522,13 +542,14 @@ class RoutineSkill(Skill):
                 "direct_response": "Não encontrei nenhuma rotina agendada para hoje."
             }
 
-        # Marca como já executadas hoje todas que ainda não rodaram hoje
+        # Marca como puladas hoje (skipped_date + last_run) para cancelar imediatamente
+        # tanto rotinas únicas quanto todos os próximos disparos de rotinas com repetição.
+        today_str = now_br.strftime("%Y-%m-%d")
         skipped = []
-        already_done = 0
         for r in matched:
-            if r.last_run and r.last_run.date() == today_date:
-                already_done += 1
+            if getattr(r, "skipped_date", None) == today_str:
                 continue
+            r.skipped_date = today_str
             r.last_run = now_naive
             skipped.append(r)
 

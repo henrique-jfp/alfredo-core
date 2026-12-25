@@ -119,6 +119,11 @@ class Routine(Base):
     room_id = Column(String, nullable=False, index=True)
     is_active = Column(Boolean, default=True)
     days_of_week = Column(String, default="0,1,2,3,4,5,6") # 0=Sunday, 6=Saturday
+    repeat_interval_minutes = Column(Integer, nullable=True) # Ex: 2 (repete a cada 2 min)
+    repeat_until = Column(String, nullable=True) # Ex: "07:12" (horário limite da repetição)
+    skip_holidays = Column(Boolean, default=False) # Ignora feriados nacionais/RJ
+    skipped_date = Column(String, nullable=True) # "YYYY-MM-DD" quando pulada só hoje
+    notify_whatsapp = Column(Boolean, default=False) # Envia também no WhatsApp
     last_run = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
