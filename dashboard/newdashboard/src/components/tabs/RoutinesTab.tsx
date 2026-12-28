@@ -51,7 +51,7 @@ export type ActionBlock = {
   checklist_items_text?: string;
   reset_once_per_day?: boolean;
   send_link_whatsapp?: boolean;
-  whatsapp_category?: 'lists' | 'baby' | 'commands';
+  whatsapp_target?: string; // "all" ou String(resident.id)
   // Smart Home
   location?: RoomId | string;
   device_type?: 'light' | 'fan' | 'tv';
@@ -131,7 +131,7 @@ function blocksToMultiAction(blocks: ActionBlock[]): Record<string, unknown>[] {
           reset_daily: true,
           reset_once_per_day: b.reset_once_per_day !== false,
           send_link_whatsapp: b.send_link_whatsapp !== false,
-          whatsapp_category: b.whatsapp_category || 'lists',
+          whatsapp_target: b.whatsapp_target || 'all',
         });
       }
     } else if (b.category === 'smart_home') {
@@ -245,7 +245,7 @@ function routineToBlocks(rt: Routine): ActionBlock[] {
               checklist_items_text: itemsArr.join('\n'),
               reset_once_per_day: a.reset_once_per_day !== false,
               send_link_whatsapp: a.send_link_whatsapp !== false,
-              whatsapp_category: a.whatsapp_category || 'lists',
+              whatsapp_target: a.whatsapp_target || 'all',
             };
           }
           if (a.device_type === 'light' || a.device_type === 'fan' || a.device_type === 'tv') {
@@ -334,6 +334,7 @@ function formatDaysLabel(daysStr: string): string {
 
 export function RoutinesTab() {
   const [routines, setRoutines] = useState<Routine[]>([]);
+  const [residents, setResidents] = useState<Array<{ id: number; name: string; phone: string }>>([]);
   const [showHelp, setShowHelp] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
@@ -350,6 +351,14 @@ export function RoutinesTab() {
 
   useEffect(() => {
     fetchRoutines();
+    fetch('/api/whatsapp/residents')
+      .then((r) => (r.ok ? r.json() : []))
+      .then((data) => {
+        if (Array.isArray(data)) {
+          setResidents(data.filter((m: any) => m && m.phone));
+        }
+      })
+      .catch(() => {});
   }, []);
 
   const handleEdit = (rt: Routine) => {
@@ -468,7 +477,7 @@ export function RoutinesTab() {
       checklist_items_text: category === 'checklist' ? '' : undefined,
       reset_once_per_day: category === 'checklist' ? true : undefined,
       send_link_whatsapp: category === 'checklist' ? true : undefined,
-      whatsapp_category: category === 'checklist' ? 'lists' : undefined,
+      whatsapp_target: category === 'checklist' ? 'all' : undefined,
       device_type: category === 'smart_home' ? 'light' : undefined,
       location: category === 'smart_home' ? formData.room_id : undefined,
       action: category === 'smart_home' ? 'power_on' : undefined,
@@ -998,15 +1007,18 @@ export function RoutinesTab() {
                               className="alfredo-input py-1.5 text-xs"
                             />
                             <select
-                              value={action.whatsapp_category || 'lists'}
+                              value={action.whatsapp_target || 'all'}
                               onChange={(e) =>
-                                updateAction(action.id, { whatsapp_category: e.target.value as 'lists' | 'baby' | 'commands' })
+                                updateAction(action.id, { whatsapp_target: e.target.value })
                               }
                               className="alfredo-input py-1.5 text-xs cursor-pointer"
                             >
-                              <option value="baby">Enviar p/ moradores com "Bebê"</option>
-                              <option value="lists">Enviar p/ moradores com "Listas"</option>
-                              <option value="commands">Enviar p/ moradores com "Comandos"</option>
+                              <option value="all">Todos os moradores</option>
+                              {residents.map((res) => (
+                                <option key={res.id} value={String(res.id)}>
+                                  {res.name}
+                                </option>
+                              ))}
                             </select>
                           </div>
 

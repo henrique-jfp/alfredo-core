@@ -655,8 +655,15 @@ async def execute_routine_now(routine_id: int):
                                 custom_header = (action.get("whatsapp_header") or "").strip()
                                 if custom_header:
                                     wa_list_msg = f"{custom_header}\n\n{wa_list_msg}"
-                                wa_cat = action.get("whatsapp_category") or "lists"
-                                wa.send_to_residents(db, wa_list_msg, category=wa_cat)
+                                target = str(action.get("whatsapp_target") or "all").strip()
+                                if target == "all":
+                                    wa.send_to_residents(db, wa_list_msg, category=None)
+                                elif target.isdigit():
+                                    res = db.query(models.Resident).filter(models.Resident.id == int(target)).first()
+                                    if res and res.phone:
+                                        wa.send_text(res.phone, wa_list_msg)
+                                else:
+                                    wa.send_to_residents(db, wa_list_msg, category=action.get("whatsapp_category") or None)
                             except Exception as e_wa:
                                 logger.error(f"Erro ao enviar checklist '{list_type}' no WhatsApp: {e_wa}")
 
