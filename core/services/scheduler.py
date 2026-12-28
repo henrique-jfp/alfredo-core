@@ -610,7 +610,57 @@ async def execute_routine_now(routine_id: int):
                 
                 for action in actions:
                     device_type = action.get("device_type")
-                    if device_type in ("light", "fan"):
+                    if device_type == "checklist":
+                        from core.brain.skills.list_skill import ListSkill
+                        raw_list_name = (action.get("list_name") or routine.name or "checklist").strip()
+                        slug = ListSkill._slugify_list_name(raw_list_name)
+                        list_type = f"compras_{slug}" if slug and not slug.startswith("compras_") else (slug or "compras")
+                        raw_items = action.get("items") or []
+                        if isinstance(raw_items, str):
+                            raw_items = [ln.strip() for ln in raw_items.splitlines() if ln.strip()]
+                        reset_daily = bool(action.get("reset_daily", True))
+                        reset_once = bool(action.get("reset_once_per_day", True))
+
+                        # Determina se deve resetar/recriar a lista neste disparo:
+                        # se reset_once_per_day=True, só recria no 1º disparo do dia (ou se estiver vazia)
+                        existing_items = db.query(models.ListItem).filter(
+                            models.ListItem.list_type == list_type
+                        ).order_by(models.ListItem.id.asc()).all()
+
+                        now_br = datetime.now(TZ)
+                        is_first_slot = (
+                            routine.trigger_type == "time"
+                            and now_br.strftime("%H:%M") == (routine.trigger_value or "").strip()
+                        )
+                        should_reset = reset_daily and (not reset_once or is_first_slot or not existing_items)
+
+                        if should_reset and raw_items:
+                            for old in existing_items:
+                                db.delete(old)
+                            for item_text in raw_items:
+                                db.add(models.ListItem(
+                                    list_type=list_type,
+                                    content=str(item_text).strip(),
+                                    room_id=routine.room_id,
+                                ))
+                            db.commit()
+                            existing_items = db.query(models.ListItem).filter(
+                                models.ListItem.list_type == list_type
+                            ).order_by(models.ListItem.id.asc()).all()
+
+                        if action.get("send_link_whatsapp", True) and existing_items:
+                            try:
+                                from core.services import whatsapp_notifier as wa
+                                wa_list_msg = ListSkill._format_whatsapp_list(list_type, existing_items)
+                                custom_header = (action.get("whatsapp_header") or "").strip()
+                                if custom_header:
+                                    wa_list_msg = f"{custom_header}\n\n{wa_list_msg}"
+                                wa_cat = action.get("whatsapp_category") or "lists"
+                                wa.send_to_residents(db, wa_list_msg, category=wa_cat)
+                            except Exception as e_wa:
+                                logger.error(f"Erro ao enviar checklist '{list_type}' no WhatsApp: {e_wa}")
+
+                    elif device_type in ("light", "fan"):
                         from core.brain.skills.smart_home_skill import SmartHomeSkill
                         from core.brain.routers.smart_home import _extract_color, _extract_color_temp
                         from core.brain.semantic_router import normalize

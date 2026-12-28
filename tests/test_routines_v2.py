@@ -78,6 +78,20 @@ class TestRoutineScheduling(unittest.TestCase):
         rt.last_run = datetime(2026, 12, 28, 7, 0)
         self.assertFalse(SchedulerManager.should_routine_fire(rt, datetime(2026, 12, 28, 7, 0, tzinfo=TZ)))
 
+    def test_every_3_hours_baby_routine(self):
+        rt = self._make_routine(
+            name="Rotina do Têtê",
+            trigger_value="00:00",
+            days_of_week="0,1,2,3,4,5,6",
+            repeat_interval_minutes=180,
+            repeat_until="23:59",
+            skip_holidays=False,
+        )
+        for h in (0, 3, 6, 9, 12, 15, 18, 21):
+            self.assertTrue(SchedulerManager.should_routine_fire(rt, datetime(2026, 12, 28, h, 0, tzinfo=TZ)), f"Falhou em {h:02d}:00")
+        for h in (1, 2, 4, 5, 7, 10, 22, 23):
+            self.assertFalse(SchedulerManager.should_routine_fire(rt, datetime(2026, 12, 28, h, 0, tzinfo=TZ)), f"Disparou indevido em {h:02d}:00")
+
 
 if __name__ == "__main__":
     unittest.main()
