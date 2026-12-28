@@ -610,31 +610,52 @@ async def execute_routine_now(routine_id: int):
                 
                 for action in actions:
                     device_type = action.get("device_type")
-                    if device_type == "checklist":
+                    if device_type == "whatsapp":
+                        msg_text = (action.get("message") or "").strip()
+                        if msg_text:
+                            try:
+                                from core.services import whatsapp_notifier as wa
+                                target = str(action.get("whatsapp_target") or "all").strip()
+                                if target == "all":
+                                    wa.send_to_residents(db, msg_text, category=None)
+                                elif target.isdigit():
+                                    res = db.query(models.Resident).filter(models.Resident.id == int(target)).first()
+                                    if res and res.phone:
+                                        wa.send_text(res.phone, msg_text)
+                            except Exception as e_wa:
+                                logger.error(f"Erro ao enviar WhatsApp na rotina '{routine.name}': {e_wa}")
+
+                    elif device_type in ("list_action", "checklist"):
                         from core.brain.skills.list_skill import ListSkill
-                        raw_list_name = (action.get("list_name") or routine.name or "checklist").strip()
-                        slug = ListSkill._slugify_list_name(raw_list_name)
-                        list_type = f"compras_{slug}" if slug and not slug.startswith("compras_") else (slug or "compras")
+                        raw_list_name = (action.get("list_name") or "").strip()
+                        if not raw_list_name or raw_list_name.lower() in ("compras", "padrao", "padrão", "lista de compras"):
+                            list_type = "compras"
+                        elif raw_list_name.lower() in ("tarefas", "lista de tarefas"):
+                            list_type = "tarefas"
+                        else:
+                            slug = ListSkill._slugify_list_name(raw_list_name)
+                            list_type = f"compras_{slug}" if slug and not slug.startswith("compras_") else (slug or "compras")
+
+                        operation = action.get("operation")
+                        if not operation:
+                            # Retrocompatibilidade com bloco 'checklist' antigo
+                            operation = "reset"
+
                         raw_items = action.get("items") or []
                         if isinstance(raw_items, str):
                             raw_items = [ln.strip() for ln in raw_items.splitlines() if ln.strip()]
-                        reset_daily = bool(action.get("reset_daily", True))
-                        reset_once = bool(action.get("reset_once_per_day", True))
 
-                        # Determina se deve resetar/recriar a lista neste disparo:
-                        # se reset_once_per_day=True, só recria no 1º disparo do dia (ou se estiver vazia)
                         existing_items = db.query(models.ListItem).filter(
                             models.ListItem.list_type == list_type
                         ).order_by(models.ListItem.id.asc()).all()
 
-                        now_br = datetime.now(TZ)
-                        is_first_slot = (
-                            routine.trigger_type == "time"
-                            and now_br.strftime("%H:%M") == (routine.trigger_value or "").strip()
-                        )
-                        should_reset = reset_daily and (not reset_once or is_first_slot or not existing_items)
+                        if operation == "clear":
+                            for old in existing_items:
+                                db.delete(old)
+                            db.commit()
+                            existing_items = []
 
-                        if should_reset and raw_items:
+                        elif operation == "reset":
                             for old in existing_items:
                                 db.delete(old)
                             for item_text in raw_items:
@@ -648,13 +669,27 @@ async def execute_routine_now(routine_id: int):
                                 models.ListItem.list_type == list_type
                             ).order_by(models.ListItem.id.asc()).all()
 
-                        if action.get("send_link_whatsapp", True) and existing_items:
+                        elif operation == "add":
+                            existing_lower = {i.content.lower().strip() for i in existing_items}
+                            for item_text in raw_items:
+                                clean_item = str(item_text).strip()
+                                if clean_item and clean_item.lower() not in existing_lower:
+                                    db.add(models.ListItem(
+                                        list_type=list_type,
+                                        content=clean_item,
+                                        room_id=routine.room_id,
+                                    ))
+                                    existing_lower.add(clean_item.lower())
+                            db.commit()
+                            existing_items = db.query(models.ListItem).filter(
+                                models.ListItem.list_type == list_type
+                            ).order_by(models.ListItem.id.asc()).all()
+
+                        should_send_wa = (operation == "send") or bool(action.get("send_link_whatsapp", False))
+                        if should_send_wa and existing_items:
                             try:
                                 from core.services import whatsapp_notifier as wa
                                 wa_list_msg = ListSkill._format_whatsapp_list(list_type, existing_items)
-                                custom_header = (action.get("whatsapp_header") or "").strip()
-                                if custom_header:
-                                    wa_list_msg = f"{custom_header}\n\n{wa_list_msg}"
                                 target = str(action.get("whatsapp_target") or "all").strip()
                                 if target == "all":
                                     wa.send_to_residents(db, wa_list_msg, category=None)
@@ -662,10 +697,8 @@ async def execute_routine_now(routine_id: int):
                                     res = db.query(models.Resident).filter(models.Resident.id == int(target)).first()
                                     if res and res.phone:
                                         wa.send_text(res.phone, wa_list_msg)
-                                else:
-                                    wa.send_to_residents(db, wa_list_msg, category=action.get("whatsapp_category") or None)
                             except Exception as e_wa:
-                                logger.error(f"Erro ao enviar checklist '{list_type}' no WhatsApp: {e_wa}")
+                                logger.error(f"Erro ao enviar lista '{list_type}' no WhatsApp: {e_wa}")
 
                     elif device_type in ("light", "fan"):
                         from core.brain.skills.smart_home_skill import SmartHomeSkill

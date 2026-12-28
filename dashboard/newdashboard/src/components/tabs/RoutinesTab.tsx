@@ -16,6 +16,8 @@ import {
   Volume2,
   Zap,
   ListChecks,
+  AlertCircle,
+  CheckCircle2,
 } from 'lucide-react';
 import { Routine, DEFAULT_ROOM, ROOM_LABELS, ROOM_IDS, RoomId } from '../../types';
 import { EmptyState, SectionHeading, StatusPulse } from '../ui/DashboardPrimitives';
@@ -38,28 +40,31 @@ const HOUSE_DEVICES = {
   tv: [ROOM_IDS.LIVING, ROOM_IDS.BEDROOM],
 };
 
-type ActionCategory = 'tts' | 'checklist' | 'smart_home' | 'ai_skill';
+type ActionCategory = 'tts' | 'whatsapp' | 'list_action' | 'smart_home' | 'ai_skill';
+type ListOperation = 'reset' | 'add' | 'send' | 'clear';
 type AISkillKind = 'climate' | 'news' | 'calendar' | 'music' | 'web_search' | 'safety' | 'custom_prompt';
 
 export type ActionBlock = {
   id: string;
   category: ActionCategory;
-  // TTS direto (sem LLM)
+  // 1. Falar no satélite
   tts_content?: string;
-  // Lista / Checklist interativa
-  list_name?: string;
-  checklist_items_text?: string;
-  reset_once_per_day?: boolean;
-  send_link_whatsapp?: boolean;
+  // 2. Mensagem WhatsApp
+  wa_message?: string;
   whatsapp_target?: string; // "all" ou String(resident.id)
-  // Smart Home
+  // 3. Ação em Lista
+  list_operation?: ListOperation;
+  list_name?: string;
+  list_items_text?: string;
+  send_link_whatsapp?: boolean;
+  // 4. Casa Inteligente
   location?: RoomId | string;
   device_type?: 'light' | 'fan' | 'tv';
   action?: string;
   app_name?: string;
   color_name?: string;
   brightness_pct?: number;
-  // Habilidades IA
+  // 5. Habilidades IA
   ai_kind?: AISkillKind;
   weather_type?: 'current' | 'forecast';
   music_query?: string;
@@ -79,7 +84,6 @@ type FormState = {
   repeat_unit: 'minutes' | 'hours';
   repeat_until: string;
   skip_holidays: boolean;
-  notify_whatsapp: boolean;
   actions_list: ActionBlock[];
 };
 
@@ -88,13 +92,12 @@ const INITIAL_FORM: FormState = {
   trigger_type: 'time',
   trigger_value: '07:00',
   room_id: DEFAULT_ROOM,
-  days_of_week: [1, 2, 3, 4, 5],
+  days_of_week: [0, 1, 2, 3, 4, 5, 6],
   repeat_enabled: false,
   repeat_value: 2,
   repeat_unit: 'minutes',
   repeat_until: '07:12',
   skip_holidays: false,
-  notify_whatsapp: false,
   actions_list: [],
 };
 
@@ -118,22 +121,30 @@ function blocksToMultiAction(blocks: ActionBlock[]): Record<string, unknown>[] {
       if (b.tts_content?.trim()) {
         out.push({ device_type: 'tts', content: b.tts_content.trim() });
       }
-    } else if (b.category === 'checklist') {
-      const items = (b.checklist_items_text || '')
-        .split('\n')
-        .map((s) => s.trim())
-        .filter(Boolean);
-      if (b.list_name?.trim() && items.length > 0) {
+    } else if (b.category === 'whatsapp') {
+      if (b.wa_message?.trim()) {
         out.push({
-          device_type: 'checklist',
-          list_name: b.list_name.trim(),
-          items,
-          reset_daily: true,
-          reset_once_per_day: b.reset_once_per_day !== false,
-          send_link_whatsapp: b.send_link_whatsapp !== false,
+          device_type: 'whatsapp',
+          message: b.wa_message.trim(),
           whatsapp_target: b.whatsapp_target || 'all',
         });
       }
+    } else if (b.category === 'list_action') {
+      const op: ListOperation = b.list_operation || 'reset';
+      const listName = (b.list_name || '').trim() || 'compras';
+      const items = (b.list_items_text || '')
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if ((op === 'reset' || op === 'add') && items.length === 0) continue;
+      out.push({
+        device_type: 'list_action',
+        operation: op,
+        list_name: listName,
+        items,
+        send_link_whatsapp: op === 'send' ? true : Boolean(b.send_link_whatsapp),
+        whatsapp_target: b.whatsapp_target || 'all',
+      });
     } else if (b.category === 'smart_home') {
       if (b.device_type === 'light') {
         const entry: Record<string, unknown> = {
@@ -176,11 +187,7 @@ function blocksToMultiAction(blocks: ActionBlock[]): Record<string, unknown>[] {
               : 'Me dê a previsão do tempo atual.',
         });
       } else if (kind === 'news') {
-        out.push({
-          device_type: 'command',
-          category: 'news',
-          text: 'Me dê um resumo das principais notícias de hoje.',
-        });
+        out.push({ device_type: 'command', category: 'news', text: 'Me dê um resumo das principais notícias de hoje.' });
       } else if (kind === 'calendar') {
         out.push({
           device_type: 'command',
@@ -214,11 +221,7 @@ function blocksToMultiAction(blocks: ActionBlock[]): Record<string, unknown>[] {
         });
       } else if (kind === 'custom_prompt') {
         if (b.prompt_text?.trim()) {
-          out.push({
-            device_type: 'command',
-            category: 'custom_prompt',
-            text: b.prompt_text.trim(),
-          });
+          out.push({ device_type: 'command', category: 'custom_prompt', text: b.prompt_text.trim() });
         }
       }
     }
@@ -236,15 +239,23 @@ function routineToBlocks(rt: Routine): ActionBlock[] {
           if (a.device_type === 'tts') {
             return { id: uid(), category: 'tts', tts_content: a.content || '' };
           }
-          if (a.device_type === 'checklist') {
+          if (a.device_type === 'whatsapp') {
+            return {
+              id: uid(),
+              category: 'whatsapp',
+              wa_message: a.message || '',
+              whatsapp_target: a.whatsapp_target || 'all',
+            };
+          }
+          if (a.device_type === 'list_action' || a.device_type === 'checklist') {
             const itemsArr = Array.isArray(a.items) ? a.items : [];
             return {
               id: uid(),
-              category: 'checklist',
-              list_name: a.list_name || rt.name,
-              checklist_items_text: itemsArr.join('\n'),
-              reset_once_per_day: a.reset_once_per_day !== false,
-              send_link_whatsapp: a.send_link_whatsapp !== false,
+              category: 'list_action',
+              list_operation: (a.operation as ListOperation) || 'reset',
+              list_name: a.list_name || 'compras',
+              list_items_text: itemsArr.join('\n'),
+              send_link_whatsapp: Boolean(a.send_link_whatsapp),
               whatsapp_target: a.whatsapp_target || 'all',
             };
           }
@@ -291,9 +302,16 @@ function summarizeRoutineActions(rt: Routine): string {
         return parsed
           .map((a: any) => {
             if (a.device_type === 'tts') return `🔊 "${a.content}"`;
-            if (a.device_type === 'checklist') {
-              const count = Array.isArray(a.items) ? a.items.length : 0;
-              return `📋 Checklist "${a.list_name}" (${count} itens)`;
+            if (a.device_type === 'whatsapp') return `💬 WPP: "${a.message}"`;
+            if (a.device_type === 'list_action' || a.device_type === 'checklist') {
+              const op = a.operation || 'reset';
+              const labels: Record<string, string> = {
+                reset: 'Recriar lista',
+                add: 'Adicionar em',
+                send: 'Enviar lista',
+                clear: 'Limpar lista',
+              };
+              return `📋 ${labels[op] || 'Lista'} "${a.list_name || 'Compras'}"`;
             }
             if (a.device_type === 'light') {
               const room = ROOM_LABELS[a.location as RoomId] || a.location || '';
@@ -302,11 +320,11 @@ function summarizeRoutineActions(rt: Routine): string {
             }
             if (a.device_type === 'fan') {
               const room = ROOM_LABELS[a.location as RoomId] || a.location || '';
-              return `🌀 Ventilador ${room} (${a.action || a.state || 'on'})`;
+              return `🌀 Ventilador ${room}`;
             }
             if (a.device_type === 'tv') {
               const room = ROOM_LABELS[a.location as RoomId] || a.location || '';
-              return `📺 TV ${room} (${a.action === 'open_app' ? a.app_name || 'App' : a.action || 'on'})`;
+              return `📺 TV ${room}`;
             }
             return `✨ ${a.text || ''}`;
           })
@@ -338,6 +356,7 @@ export function RoutinesTab() {
   const [showHelp, setShowHelp] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
   const [formData, setFormData] = useState<FormState>(INITIAL_FORM);
 
   const fetchRoutines = async () => {
@@ -361,7 +380,15 @@ export function RoutinesTab() {
       .catch(() => {});
   }, []);
 
+  const showNotice = (type: 'error' | 'success', text: string) => {
+    setFeedback({ type, text });
+    if (type === 'success') {
+      setTimeout(() => setFeedback(null), 4000);
+    }
+  };
+
   const handleEdit = (rt: Routine) => {
+    setFeedback(null);
     setEditingId(rt.id);
     const days = (rt.days_of_week || '0,1,2,3,4,5,6')
       .split(',')
@@ -380,13 +407,13 @@ export function RoutinesTab() {
       repeat_unit: isHours ? 'hours' : 'minutes',
       repeat_until: rt.repeat_until || '07:12',
       skip_holidays: Boolean(rt.skip_holidays),
-      notify_whatsapp: Boolean(rt.notify_whatsapp),
       actions_list: routineToBlocks(rt),
     });
   };
 
   const handleCancelEdit = () => {
     setEditingId(null);
+    setFeedback(null);
     setFormData(INITIAL_FORM);
   };
 
@@ -396,8 +423,8 @@ export function RoutinesTab() {
       await api.deleteRoutine(id);
       setRoutines((prev) => prev.filter((r) => r.id !== id));
       if (editingId === id) handleCancelEdit();
-    } catch (e) {
-      console.error(e);
+    } catch (e: any) {
+      showNotice('error', e?.message || 'Erro ao excluir rotina.');
     }
   };
 
@@ -405,8 +432,8 @@ export function RoutinesTab() {
     try {
       const updated = await api.toggleRoutine(id);
       setRoutines((prev) => prev.map((r) => (r.id === id ? updated : r)));
-    } catch (e) {
-      console.error(e);
+    } catch (e: any) {
+      showNotice('error', e?.message || 'Erro ao alternar rotina.');
     }
   };
 
@@ -414,23 +441,35 @@ export function RoutinesTab() {
     try {
       const updated = await api.skipRoutineToday(id);
       setRoutines((prev) => prev.map((r) => (r.id === id ? updated : r)));
-    } catch (e) {
-      console.error(e);
+    } catch (e: any) {
+      showNotice('error', e?.message || 'Erro ao pular rotina.');
     }
   };
 
   const handleTest = async (id: number) => {
     try {
       await api.testRoutine(id);
-      alert('Rotina disparada para teste!');
-    } catch (e) {
-      console.error(e);
+      showNotice('success', 'Rotina disparada para teste!');
+    } catch (e: any) {
+      showNotice('error', e?.message || 'Erro ao testar rotina.');
     }
   };
 
   const handleSave = async () => {
+    setFeedback(null);
     const actionsPayload = blocksToMultiAction(formData.actions_list);
-    if (!formData.name.trim() || !formData.trigger_value.trim() || actionsPayload.length === 0) return;
+    if (!formData.name.trim()) {
+      showNotice('error', 'Informe o nome da rotina.');
+      return;
+    }
+    if (!formData.trigger_value.trim()) {
+      showNotice('error', 'Informe o horário ou offset do gatilho.');
+      return;
+    }
+    if (actionsPayload.length === 0) {
+      showNotice('error', 'Adicione e preencha pelo menos 1 ação antes de salvar.');
+      return;
+    }
 
     const intervalMinutes = formData.repeat_enabled
       ? Math.max(1, formData.repeat_value * (formData.repeat_unit === 'hours' ? 60 : 1))
@@ -449,20 +488,22 @@ export function RoutinesTab() {
         repeat_interval_minutes: intervalMinutes,
         repeat_until: formData.repeat_enabled ? formData.repeat_until : null,
         skip_holidays: formData.skip_holidays,
-        notify_whatsapp: formData.notify_whatsapp,
+        notify_whatsapp: false,
       };
 
       if (editingId !== null) {
         const updated = await api.updateRoutine(editingId, payload);
         setRoutines((prev) => prev.map((r) => (r.id === editingId ? updated : r)));
         setEditingId(null);
+        showNotice('success', 'Rotina atualizada com sucesso!');
       } else {
         const created = await api.createRoutine(payload);
         setRoutines((prev) => [created, ...prev]);
+        showNotice('success', 'Rotina criada com sucesso!');
       }
       setFormData(INITIAL_FORM);
-    } catch (e) {
-      console.error(e);
+    } catch (e: any) {
+      showNotice('error', e?.message || 'Não foi possível salvar a rotina. Tente novamente.');
     } finally {
       setSaving(false);
     }
@@ -473,11 +514,12 @@ export function RoutinesTab() {
       id: uid(),
       category,
       tts_content: category === 'tts' ? '' : undefined,
-      list_name: category === 'checklist' ? formData.name || 'Rotina do Têtê' : undefined,
-      checklist_items_text: category === 'checklist' ? '' : undefined,
-      reset_once_per_day: category === 'checklist' ? true : undefined,
-      send_link_whatsapp: category === 'checklist' ? true : undefined,
-      whatsapp_target: category === 'checklist' ? 'all' : undefined,
+      wa_message: category === 'whatsapp' ? '' : undefined,
+      whatsapp_target: category === 'whatsapp' || category === 'list_action' ? 'all' : undefined,
+      list_operation: category === 'list_action' ? 'reset' : undefined,
+      list_name: category === 'list_action' ? '' : undefined,
+      list_items_text: category === 'list_action' ? '' : undefined,
+      send_link_whatsapp: category === 'list_action' ? true : undefined,
       device_type: category === 'smart_home' ? 'light' : undefined,
       location: category === 'smart_home' ? formData.room_id : undefined,
       action: category === 'smart_home' ? 'power_on' : undefined,
@@ -511,43 +553,31 @@ export function RoutinesTab() {
     }));
   };
 
-  const fillEvery3HoursItems = (blockId: string, label: string) => {
-    const hours = ['00:00', '03:00', '06:00', '09:00', '12:00', '15:00', '18:00', '21:00'];
-    const lines = hours.map((h) => `${h} — ${label || 'Têtê'}`).join('\n');
-    updateAction(blockId, { checklist_items_text: lines });
-  };
-
-  const canSave =
-    formData.name.trim().length > 0 &&
-    formData.trigger_value.trim().length > 0 &&
-    blocksToMultiAction(formData.actions_list).length > 0 &&
-    !saving;
-
   return (
     <div className="relative flex flex-col gap-4 md:gap-5 pb-28 md:pb-10">
-      <Modal open={showHelp} onClose={() => setShowHelp(false)} title="Como funciona o motor de rotinas?" maxWidth="max-w-md">
+      <Modal open={showHelp} onClose={() => setShowHelp(false)} title="Como montar qualquer automação" maxWidth="max-w-md">
         <ul className="space-y-3 text-sm text-[color:var(--text-secondary)]">
           <li>
-            <strong className="text-[color:var(--text-primary)]">📋 Lista / Checklist Diária:</strong> Cria ou reseta
-            automaticamente uma lista com checkboxes (ex.: <em>Rotina do Têtê</em> de 3 em 3h) e manda o link no
-            WhatsApp para ir dando check ao longo do dia.
+            <strong className="text-[color:var(--text-primary)]">1. Defina QUANDO:</strong> horário fixo (1x por dia),
+            repetição ao longo do dia (minutos ou horas) ou pôr do sol.
           </li>
           <li>
-            <strong className="text-[color:var(--text-primary)]">🔁 Repetição em Minutos ou Horas:</strong> Uma única
-            rotina pode repetir a cada 2 minutos (até 07:12) ou a cada 3 horas (de 00:00 até 23:59).
+            <strong className="text-[color:var(--text-primary)]">2. Combine blocos simples:</strong> cada bloco faz 1
+            coisa clara — <em>Falar no Satélite</em>, <em>Enviar WhatsApp</em>, <em>Ação em Lista</em> (criar, adicionar,
+            enviar link ou limpar), <em>Casa Inteligente</em> ou <em>IA</em>.
           </li>
           <li>
-            <strong className="text-[color:var(--text-primary)]">⚡ Execução Direta:</strong> Fala no satélite,
-            Checklists e Casa Inteligente rodam direto sem depender do Gemini.
+            <strong className="text-[color:var(--text-primary)]">Dica:</strong> se quiser criar uma lista 1x por dia e
+            receber avisos de 3 em 3 horas, crie 2 rotinas separadas — fica muito mais limpo e previsível.
           </li>
         </ul>
       </Modal>
 
       <SectionHeading
         eyebrow="Automação"
-        title="Motor de Rotinas Inteligentes"
-        subtitle="Checklists diárias sincronizadas, repetição em minutos ou horas, feriados BR/RJ e execução direta."
-        action={<StatusPulse label="Scheduler v2 ativo" tone="success" />}
+        title="Construtor de Rotinas"
+        subtitle="Combine gatilhos e blocos independentes para automatizar casa, avisos, WhatsApp e listas."
+        action={<StatusPulse label="Agendamento ativo" tone="success" />}
       />
 
       <div className="grid gap-5 xl:grid-cols-[1.05fr_0.95fr]">
@@ -612,11 +642,6 @@ export function RoutinesTab() {
                         {rt.skip_holidays && (
                           <span className="inline-flex items-center gap-1 rounded-lg border border-sky-500/25 bg-sky-500/10 px-2 py-0.5 text-sky-300">
                             <CalendarOff className="h-3 w-3" /> Sem feriados
-                          </span>
-                        )}
-                        {rt.notify_whatsapp && (
-                          <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-emerald-300">
-                            <MessageCircle className="h-3 w-3" /> WhatsApp
                           </span>
                         )}
                         {rt.is_skipped_today && (
@@ -686,7 +711,7 @@ export function RoutinesTab() {
               <div>
                 <div className="alfredo-section-label">{editingId ? `EDITANDO #${editingId}` : 'NOVA ROTINA'}</div>
                 <h2 className="mt-1 text-[18px] font-semibold text-[color:var(--text-primary)]">
-                  {editingId ? 'Editar Rotina' : 'Construtor de Rotinas'}
+                  {editingId ? 'Editar Rotina' : 'Configurar Automação'}
                 </h2>
               </div>
               {editingId && (
@@ -699,6 +724,24 @@ export function RoutinesTab() {
               )}
             </div>
 
+            {feedback && (
+              <div
+                className={cn(
+                  'mt-4 flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium',
+                  feedback.type === 'error'
+                    ? 'border-rose-500/35 bg-rose-500/10 text-rose-200'
+                    : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+                )}
+              >
+                {feedback.type === 'error' ? (
+                  <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                ) : (
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                )}
+                <span>{feedback.text}</span>
+              </div>
+            )}
+
             <div className="mt-5 flex flex-col gap-4">
               <div>
                 <label className="alfredo-section-label">NOME DA ROTINA</label>
@@ -706,7 +749,7 @@ export function RoutinesTab() {
                   value={formData.name}
                   onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                   type="text"
-                  placeholder="Ex: Rotina do Têtê"
+                  placeholder="Ex: Bom dia, Aviso do remédio, Luz do pôr do sol..."
                   className="alfredo-input mt-1"
                 />
               </div>
@@ -714,7 +757,7 @@ export function RoutinesTab() {
               {/* Gatilho + Horário + Satélite */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="alfredo-section-label">GATILHO</label>
+                  <label className="alfredo-section-label">QUANDO</label>
                   <select
                     value={formData.trigger_type}
                     onChange={(e) => {
@@ -722,7 +765,7 @@ export function RoutinesTab() {
                       setFormData({
                         ...formData,
                         trigger_type: t,
-                        trigger_value: t === 'sunset_offset' ? '-15m' : '00:00',
+                        trigger_value: t === 'sunset_offset' ? '-15m' : '07:00',
                       });
                     }}
                     className="alfredo-input mt-1 cursor-pointer"
@@ -733,7 +776,7 @@ export function RoutinesTab() {
                 </div>
                 <div>
                   <label className="alfredo-section-label">
-                    {formData.trigger_type === 'sunset_offset' ? 'OFFSET (EX: -15m)' : 'HORÁRIO INICIAL'}
+                    {formData.trigger_type === 'sunset_offset' ? 'OFFSET (EX: -15m)' : 'HORÁRIO'}
                   </label>
                   {formData.trigger_type === 'sunset_offset' ? (
                     <input
@@ -822,12 +865,12 @@ export function RoutinesTab() {
                 </div>
               </div>
 
-              {/* Opções: Repetição em minutos ou horas, Feriados, WhatsApp */}
+              {/* Opções de agendamento: Repetição e Feriados */}
               <div className="space-y-2.5 rounded-2xl border border-white/[0.07] bg-black/20 p-3.5">
                 <label className="flex items-center justify-between gap-3 cursor-pointer text-xs text-zinc-200">
                   <span className="inline-flex items-center gap-2">
                     <Repeat className="h-3.5 w-3.5 text-brass-300" />
-                    Repetir ao longo do dia (ex.: a cada 2 min ou 3 horas)
+                    Repetir ao longo do dia
                   </span>
                   <input
                     type="checkbox"
@@ -865,7 +908,7 @@ export function RoutinesTab() {
                       </select>
                     </div>
                     <div>
-                      <label className="text-[10px] uppercase tracking-wider text-zinc-400">Repetir até</label>
+                      <label className="text-[10px] uppercase tracking-wider text-zinc-400">Até</label>
                       <input
                         type="time"
                         value={formData.repeat_until}
@@ -888,25 +931,12 @@ export function RoutinesTab() {
                     className="h-4 w-4 accent-amber-400"
                   />
                 </label>
-
-                <label className="flex items-center justify-between gap-3 cursor-pointer text-xs text-zinc-200 pt-1 border-t border-white/5">
-                  <span className="inline-flex items-center gap-2">
-                    <MessageCircle className="h-3.5 w-3.5 text-emerald-300" />
-                    Também enviar aviso falado no WhatsApp
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={formData.notify_whatsapp}
-                    onChange={(e) => setFormData({ ...formData, notify_whatsapp: e.target.checked })}
-                    className="h-4 w-4 accent-amber-400"
-                  />
-                </label>
               </div>
 
-              {/* Blocos de Ação — cada botão cria o seu bloco específico sem dropdown repetido */}
+              {/* 5 Blocos Universais de Ação */}
               <div>
-                <label className="alfredo-section-label">ADICIONAR AÇÃO</label>
-                <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                <label className="alfredo-section-label">O QUE FAZER (ADICIONAR AÇÃO)</label>
+                <div className="mt-2 grid grid-cols-2 sm:grid-cols-5 gap-1.5">
                   <button
                     type="button"
                     onClick={() => addAction('tts')}
@@ -916,10 +946,17 @@ export function RoutinesTab() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => addAction('checklist')}
+                    onClick={() => addAction('whatsapp')}
+                    className="alfredo-pill justify-center border-green-500/25 bg-green-500/10 py-2 text-[11px] text-green-300 hover:bg-green-500/20"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addAction('list_action')}
                     className="alfredo-pill justify-center border-violet-500/25 bg-violet-500/10 py-2 text-[11px] text-violet-300 hover:bg-violet-500/20"
                   >
-                    <ListChecks className="h-3.5 w-3.5" /> Checklist
+                    <ListChecks className="h-3.5 w-3.5" /> Lista
                   </button>
                   <button
                     type="button"
@@ -940,31 +977,36 @@ export function RoutinesTab() {
                 <div className="mt-3 flex flex-col gap-2.5">
                   {formData.actions_list.length === 0 && (
                     <div className="rounded-xl border border-dashed border-white/10 p-4 text-center text-xs text-zinc-400">
-                      Clique em uma ação acima para montar sua rotina.
+                      Escolha uma ou mais ações acima para montar sua automação.
                     </div>
                   )}
 
                   {formData.actions_list.map((action) => (
                     <div key={action.id} className="rounded-2xl border border-white/10 bg-black/25 p-3.5 space-y-2.5">
-                      {/* Cabeçalho específico do bloco */}
                       <div className="flex items-center justify-between gap-2">
                         <div className="inline-flex items-center gap-2 text-xs font-semibold text-zinc-200">
                           {action.category === 'tts' && (
                             <>
                               <Volume2 className="h-3.5 w-3.5 text-emerald-300" />
-                              <span>Falar no Satélite (direto)</span>
+                              <span>Falar no Satélite</span>
                             </>
                           )}
-                          {action.category === 'checklist' && (
+                          {action.category === 'whatsapp' && (
+                            <>
+                              <MessageCircle className="h-3.5 w-3.5 text-green-300" />
+                              <span>Enviar Mensagem no WhatsApp</span>
+                            </>
+                          )}
+                          {action.category === 'list_action' && (
                             <>
                               <ListChecks className="h-3.5 w-3.5 text-violet-300" />
-                              <span>Criar / Resetar Checklist Interativa</span>
+                              <span>Ação em Lista</span>
                             </>
                           )}
                           {action.category === 'smart_home' && (
                             <>
                               <Zap className="h-3.5 w-3.5 text-brass-300" />
-                              <span>Casa Inteligente (direto)</span>
+                              <span>Casa Inteligente</span>
                             </>
                           )}
                           {action.category === 'ai_skill' && (
@@ -978,96 +1020,116 @@ export function RoutinesTab() {
                           type="button"
                           onClick={() => removeAction(action.id)}
                           className="rounded-lg p-1 text-zinc-400 hover:bg-rose-500/15 hover:text-rose-400"
-                          title="Remover bloco"
+                          title="Remover ação"
                         >
                           <X className="h-4 w-4" />
                         </button>
                       </div>
 
-                      {/* 1. FALA DIRETA */}
+                      {/* 1. FALAR NO SATÉLITE */}
                       {action.category === 'tts' && (
                         <input
                           type="text"
                           value={action.tts_content || ''}
                           onChange={(e) => updateAction(action.id, { tts_content: e.target.value })}
-                          placeholder="Ex: Está na hora do têtê do bebê!"
+                          placeholder="O que o Alfredo deve falar?"
                           className="alfredo-input py-2 text-xs"
                         />
                       )}
 
-                      {/* 2. CHECKLIST DIÁRIA */}
-                      {action.category === 'checklist' && (
+                      {/* 2. ENVIAR MENSAGEM NO WHATSAPP */}
+                      {action.category === 'whatsapp' && (
+                        <div className="space-y-2">
+                          <select
+                            value={action.whatsapp_target || 'all'}
+                            onChange={(e) => updateAction(action.id, { whatsapp_target: e.target.value })}
+                            className="alfredo-input py-1.5 text-xs cursor-pointer"
+                          >
+                            <option value="all">Todos os moradores</option>
+                            {residents.map((res) => (
+                              <option key={res.id} value={String(res.id)}>
+                                {res.name}
+                              </option>
+                            ))}
+                          </select>
+                          <textarea
+                            rows={2}
+                            value={action.wa_message || ''}
+                            onChange={(e) => updateAction(action.id, { wa_message: e.target.value })}
+                            placeholder="Mensagem que será enviada no WhatsApp..."
+                            className="alfredo-input py-2 text-xs"
+                          />
+                        </div>
+                      )}
+
+                      {/* 3. AÇÃO EM LISTA (UNIVERSAL) */}
+                      {action.category === 'list_action' && (
                         <div className="space-y-2.5">
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <select
+                              value={action.list_operation || 'reset'}
+                              onChange={(e) =>
+                                updateAction(action.id, { list_operation: e.target.value as ListOperation })
+                              }
+                              className="alfredo-input py-1.5 text-xs cursor-pointer"
+                            >
+                              <option value="reset">Criar / Substituir itens</option>
+                              <option value="add">Adicionar itens</option>
+                              <option value="send">Enviar lista no WhatsApp</option>
+                              <option value="clear">Limpar lista</option>
+                            </select>
                             <input
                               type="text"
                               value={action.list_name || ''}
                               onChange={(e) => updateAction(action.id, { list_name: e.target.value })}
-                              placeholder="Nome da lista (ex: Rotina do Têtê)"
+                              placeholder="Nome da lista (vazio = padrão)"
                               className="alfredo-input py-1.5 text-xs"
                             />
-                            <select
-                              value={action.whatsapp_target || 'all'}
-                              onChange={(e) =>
-                                updateAction(action.id, { whatsapp_target: e.target.value })
-                              }
-                              className="alfredo-input py-1.5 text-xs cursor-pointer"
-                            >
-                              <option value="all">Todos os moradores</option>
-                              {residents.map((res) => (
-                                <option key={res.id} value={String(res.id)}>
-                                  {res.name}
-                                </option>
-                              ))}
-                            </select>
                           </div>
 
-                          <div>
-                            <div className="flex items-center justify-between gap-2 mb-1">
-                              <span className="text-[10px] uppercase tracking-wider text-zinc-400">
-                                Itens da checklist (1 por linha)
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => fillEvery3HoursItems(action.id, 'Têtê')}
-                                className="rounded-md border border-violet-500/30 bg-violet-500/10 px-2 py-0.5 text-[10px] text-violet-200 hover:bg-violet-500/20"
-                              >
-                                + Preencher 3 em 3h (8 itens)
-                              </button>
-                            </div>
+                          {(action.list_operation === 'reset' || action.list_operation === 'add' || !action.list_operation) && (
                             <textarea
-                              rows={4}
-                              value={action.checklist_items_text || ''}
-                              onChange={(e) => updateAction(action.id, { checklist_items_text: e.target.value })}
-                              placeholder={'00:00 — Têtê\n03:00 — Têtê\n06:00 — Têtê\n...'}
+                              rows={3}
+                              value={action.list_items_text || ''}
+                              onChange={(e) => updateAction(action.id, { list_items_text: e.target.value })}
+                              placeholder={'Um item por linha...\nItem 1\nItem 2'}
                               className="alfredo-input py-2 text-xs font-mono"
                             />
-                          </div>
+                          )}
 
-                          <div className="flex flex-col gap-1.5 text-[11px] text-zinc-300">
-                            <label className="flex items-center justify-between gap-2 cursor-pointer">
-                              <span>Recriar itens zerados só no 1º horário do dia</span>
-                              <input
-                                type="checkbox"
-                                checked={action.reset_once_per_day !== false}
-                                onChange={(e) => updateAction(action.id, { reset_once_per_day: e.target.checked })}
-                                className="h-3.5 w-3.5 accent-amber-400"
-                              />
-                            </label>
-                            <label className="flex items-center justify-between gap-2 cursor-pointer">
-                              <span>Enviar link da checklist interativa no WhatsApp</span>
-                              <input
-                                type="checkbox"
-                                checked={action.send_link_whatsapp !== false}
-                                onChange={(e) => updateAction(action.id, { send_link_whatsapp: e.target.checked })}
-                                className="h-3.5 w-3.5 accent-amber-400"
-                              />
-                            </label>
-                          </div>
+                          {action.list_operation !== 'clear' && (
+                            <div className="space-y-2">
+                              {action.list_operation !== 'send' && (
+                                <label className="flex items-center justify-between gap-2 cursor-pointer text-[11px] text-zinc-300">
+                                  <span>Também enviar link da checklist no WhatsApp</span>
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(action.send_link_whatsapp)}
+                                    onChange={(e) => updateAction(action.id, { send_link_whatsapp: e.target.checked })}
+                                    className="h-3.5 w-3.5 accent-amber-400"
+                                  />
+                                </label>
+                              )}
+                              {(action.list_operation === 'send' || action.send_link_whatsapp) && (
+                                <select
+                                  value={action.whatsapp_target || 'all'}
+                                  onChange={(e) => updateAction(action.id, { whatsapp_target: e.target.value })}
+                                  className="alfredo-input py-1.5 text-xs cursor-pointer"
+                                >
+                                  <option value="all">Enviar para: Todos os moradores</option>
+                                  {residents.map((res) => (
+                                    <option key={res.id} value={String(res.id)}>
+                                      Enviar para: {res.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                            </div>
+                          )}
                         </div>
                       )}
 
-                      {/* 3. CASA INTELIGENTE */}
+                      {/* 4. CASA INTELIGENTE */}
                       {action.category === 'smart_home' && (
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                           <select
@@ -1155,7 +1217,7 @@ export function RoutinesTab() {
                         </div>
                       )}
 
-                      {/* 4. HABILIDADE IA (somente skills de IA, sem duplicar Falar/Casa/Checklist) */}
+                      {/* 5. HABILIDADE IA */}
                       {action.category === 'ai_skill' && (
                         <div className="space-y-2">
                           <select
@@ -1228,7 +1290,7 @@ export function RoutinesTab() {
               <button
                 type="button"
                 onClick={handleSave}
-                disabled={!canSave}
+                disabled={saving}
                 className="w-full rounded-2xl bg-brass-400 px-5 py-3 text-sm font-bold text-zinc-950 transition hover:bg-brass-300 active:scale-[0.99] disabled:opacity-40"
               >
                 {saving ? 'Salvando...' : editingId ? 'Salvar Alterações' : 'Criar Rotina'}
