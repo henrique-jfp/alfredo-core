@@ -151,6 +151,7 @@ class AgentRouter:
                                 "message": {"type": "string", "description": "Mensagem ou motivo do alarme/lembrete (ou nome do timer ao cancelar)"},
                                 "target_room": {"type": "string", "description": "Cômodo onde o timer/alarme deve tocar. Use 'all' para tocar na casa toda, ou um ID específico. Deixe vazio para usar o cômodo atual."},
                                 "notify_whatsapp": {"type": "boolean", "description": "Se True, envia também uma notificação no WhatsApp quando o timer/alarme disparar."},
+                                "call_whatsapp": {"type": "boolean", "description": "Se True, além da mensagem, dispara uma ligação de alerta no WhatsApp para chamar atenção quando o timer/alarme acabar."},
                                 "cancel_all": {"type": "boolean", "description": "Para action='delete': se True, cancela todos os timers/alarmes ativos."}
                             },
                             "required": ["action"]

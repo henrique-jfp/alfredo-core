@@ -40,6 +40,12 @@ class TestTimerRouter(unittest.TestCase):
         self.assertEqual(res[1]["label"], "o arroz")
         self.assertTrue(res[0].get("notify_whatsapp"))
         self.assertTrue(res[1].get("notify_whatsapp"))
+        self.assertTrue(res[0].get("call_whatsapp"))
+
+        res_call = parse_timers("cria um timer de 5 minutos e me liga no celular")
+        self.assertIsNotNone(res_call)
+        self.assertTrue(res_call[0].get("notify_whatsapp"))
+        self.assertTrue(res_call[0].get("call_whatsapp"))
 
     def test_cancel_and_snooze(self):
         c1 = parse_timers("cancela o timer do ovo")

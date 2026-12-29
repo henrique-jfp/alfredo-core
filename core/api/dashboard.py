@@ -386,6 +386,7 @@ class TimerCreate(BaseModel):
     message: Optional[str] = None
     room_id: str = "all"
     notify_whatsapp: bool = True
+    call_whatsapp: bool = False
 
 
 @router.get("/timers")
@@ -402,6 +403,7 @@ def get_timers(db: Session = Depends(get_db)):
             "message": t.message,
             "timer_type": t.timer_type,
             "notify_whatsapp": bool(getattr(t, "notify_whatsapp", False)),
+            "call_whatsapp": bool(getattr(t, "call_whatsapp", False)),
         } for t in timers
     ]
 
@@ -438,7 +440,8 @@ def create_timer(payload: TimerCreate, db: Session = Depends(get_db)):
         expires_at=expires_at,
         message=(payload.message or "").strip() or None,
         timer_type="alarm" if is_alarm else "timer",
-        notify_whatsapp=bool(payload.notify_whatsapp),
+        notify_whatsapp=bool(payload.notify_whatsapp or payload.call_whatsapp),
+        call_whatsapp=bool(payload.call_whatsapp),
         is_active=True,
     )
     db.add(new_timer)
@@ -456,6 +459,7 @@ def create_timer(payload: TimerCreate, db: Session = Depends(get_db)):
         "message": new_timer.message,
         "timer_type": new_timer.timer_type,
         "notify_whatsapp": bool(new_timer.notify_whatsapp),
+        "call_whatsapp": bool(new_timer.call_whatsapp),
     }
 
 

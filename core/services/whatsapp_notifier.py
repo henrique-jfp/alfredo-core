@@ -231,6 +231,52 @@ def send_media(phone: str, media_base64: str, mediatype: str = "image", caption:
         return False
 
 
+def send_call_offer(phone: str, is_video: bool = False, call_duration: int = 10) -> bool:
+    """Dispara uma ligação de alerta (Offer Call) via Evolution API para chamar atenção no celular."""
+    wa_url, api_key, instance = _get_config()
+    number = normalize_phone(phone)
+    if not api_key or not number:
+        return False
+    try:
+        r = requests.post(
+            f"{wa_url}/call/offer/{instance}",
+            headers=_headers(api_key),
+            json={
+                "number": number,
+                "isVideo": bool(is_video),
+                "callDuration": max(3, min(30, int(call_duration))),
+            },
+            timeout=15,
+        )
+        if not r.ok:
+            logger.error(f"Falha ao disparar ligação WhatsApp ({instance} -> {number}): {r.status_code} {r.text[:200]}")
+        else:
+            logger.info(f"📞 Ligação de alerta WhatsApp disparada ({instance} -> {number}, {call_duration}s)")
+        return r.ok
+    except Exception as e:
+        logger.error(f"Erro ao disparar ligação WhatsApp ({instance} -> {number}): {e}")
+        return False
+
+
+def call_residents(db, category: Optional[str] = None, call_duration: int = 10) -> int:
+    """Dispara ligação de alerta no WhatsApp para moradores ativos da categoria."""
+    from core.brain.memory import models
+    q = db.query(models.Resident).filter(models.Resident.is_active == True)
+    if category == "calendar":
+        q = q.filter(models.Resident.notify_calendar == True)
+    elif category == "lists":
+        q = q.filter(models.Resident.notify_lists == True)
+    elif category == "baby":
+        q = q.filter(models.Resident.notify_baby == True)
+    elif category == "commands":
+        q = q.filter(models.Resident.allow_commands == True)
+    called = 0
+    for res in q.all():
+        if send_call_offer(res.phone, call_duration=call_duration):
+            called += 1
+    return called
+
+
 def send_to_admins(db, text: str) -> int:
     """Envia mensagem para todos os moradores ativos marcados como is_admin."""
     from core.brain.memory import models

@@ -131,7 +131,7 @@ class TimerSkill(Skill):
         return None
 
     def _resolve_notification_defaults(self, kwargs: Dict[str, Any], context: Dict[str, Any], default_room: str):
-        """Resolve sala, WhatsApp e telefone de notificação respeitando a origem (voz vs WhatsApp)."""
+        """Resolve sala, WhatsApp, ligação e telefone de notificação respeitando a origem (voz vs WhatsApp)."""
         is_from_wa = context.get("source") == "whatsapp"
         target_room = (kwargs.get("target_room") or "").strip()
 
@@ -146,9 +146,11 @@ class TimerSkill(Skill):
         else:
             final_room_id = default_room
 
-        notify_wa = bool(kwargs.get("notify_whatsapp", False)) or is_from_wa
+        notify_wa = bool(kwargs.get("notify_whatsapp", False)) or bool(kwargs.get("call_whatsapp", False)) or is_from_wa
+        # Se criado pelo WhatsApp ou se o usuário pediu aviso/ligação no WhatsApp, ativa também a ligação de alerta
+        call_wa = bool(kwargs.get("call_whatsapp", False)) or bool(kwargs.get("notify_whatsapp", False)) or is_from_wa
         notify_phone = context.get("sender_phone") if is_from_wa else None
-        return final_room_id, notify_wa, notify_phone
+        return final_room_id, notify_wa, call_wa, notify_phone
 
     def execute(self, text: str, context: Dict[str, Any]) -> str:
         db = context.get("db")
@@ -182,11 +184,11 @@ class TimerSkill(Skill):
 
         reminder_msg = self._extract_message(text) or ""
         is_alarm = any(w in text_lower for w in ("alarme", "acorde", "desperte", "despertador", "às"))
-        notify_wa = any(w in text_lower for w in ("whatsapp", "zap", "wpp"))
+        notify_wa = any(w in text_lower for w in ("whatsapp", "zap", "wpp", "me liga", "ligação", "ligacao"))
         target_room = "all" if any(p in text_lower for p in ("casa toda", "todos os cômodos", "todos os comodos")) else ""
 
-        final_room_id, notify_wa_final, notify_phone = self._resolve_notification_defaults(
-            {"notify_whatsapp": notify_wa, "target_room": target_room}, context, room_id
+        final_room_id, notify_wa_final, call_wa_final, notify_phone = self._resolve_notification_defaults(
+            {"notify_whatsapp": notify_wa, "call_whatsapp": notify_wa, "target_room": target_room}, context, room_id
         )
 
         expires_at = datetime.now(timezone.utc) + timedelta(seconds=duration_seconds)
@@ -197,6 +199,7 @@ class TimerSkill(Skill):
             message=reminder_msg or None,
             timer_type="alarm" if is_alarm else "timer",
             notify_whatsapp=notify_wa_final,
+            call_whatsapp=call_wa_final,
             notify_phone=notify_phone,
             is_active=True,
         )
@@ -335,10 +338,12 @@ class TimerSkill(Skill):
             snooze_msg = f"Soneca: {last_timer.message}" if (last_timer and last_timer.message and not last_timer.message.startswith("Soneca:")) else (last_timer.message if last_timer and last_timer.message else "Soneca")
             snooze_type = last_timer.timer_type if last_timer else "alarm"
 
-            final_room_id, notify_wa_final, notify_phone = self._resolve_notification_defaults(kwargs, context, room_id)
+            final_room_id, notify_wa_final, call_wa_final, notify_phone = self._resolve_notification_defaults(kwargs, context, room_id)
             if last_timer and getattr(last_timer, "notify_whatsapp", False):
                 notify_wa_final = True
                 notify_phone = notify_phone or getattr(last_timer, "notify_phone", None)
+            if last_timer and getattr(last_timer, "call_whatsapp", False):
+                call_wa_final = True
 
             expires_at = datetime.now(timezone.utc) + timedelta(seconds=dur)
             new_timer = models.Timer(
@@ -348,6 +353,7 @@ class TimerSkill(Skill):
                 message=snooze_msg,
                 timer_type=snooze_type,
                 notify_whatsapp=notify_wa_final,
+                call_whatsapp=call_wa_final,
                 notify_phone=notify_phone,
                 is_active=True,
             )
@@ -370,7 +376,7 @@ class TimerSkill(Skill):
             target = kwargs.get("target_hour")
             msg = (kwargs.get("message") or kwargs.get("label") or "").strip()
 
-            final_room_id, notify_wa_final, notify_phone = self._resolve_notification_defaults(kwargs, context, room_id)
+            final_room_id, notify_wa_final, call_wa_final, notify_phone = self._resolve_notification_defaults(kwargs, context, room_id)
             now_sp = datetime.now(SP_TZ)
 
             if dur is not None:
@@ -396,6 +402,7 @@ class TimerSkill(Skill):
                 message=msg or None,
                 timer_type="alarm" if is_alarm else "timer",
                 notify_whatsapp=notify_wa_final,
+                call_whatsapp=call_wa_final,
                 notify_phone=notify_phone,
                 is_active=True,
             )

@@ -112,8 +112,10 @@ const TimerPill = React.memo(function TimerPill({
         {isAlarm ? <AlarmClock className="h-3.5 w-3.5 text-brass-300 shrink-0" /> : <TimerReset className="h-3.5 w-3.5 text-brass-300 shrink-0" />}
         <div className="min-w-0">
           <div className="truncate text-[color:var(--text-primary)] font-medium">{timer.message || (isAlarm ? 'Alarme' : 'Timer')}</div>
-          {timer.notify_whatsapp && (
-            <div className="text-[10px] text-emerald-400/80">Satélite + WhatsApp</div>
+          {(timer.notify_whatsapp || timer.call_whatsapp) && (
+            <div className="text-[10px] text-emerald-400/80">
+              {timer.call_whatsapp ? 'Satélite + WhatsApp + Ligação' : 'Satélite + WhatsApp'}
+            </div>
           )}
         </div>
       </div>
@@ -164,6 +166,7 @@ export function OverviewTab() {
   const [newTimerTime, setNewTimerTime] = useState('07:30');
   const [newTimerLabel, setNewTimerLabel] = useState('');
   const [newTimerWhatsapp, setNewTimerWhatsapp] = useState(true);
+  const [newTimerCallWhatsapp, setNewTimerCallWhatsapp] = useState(false);
   const [isCreatingTimer, setIsCreatingTimer] = useState(false);
 
   const fetchRooms = useCallback(async () => {
@@ -289,7 +292,8 @@ export function OverviewTab() {
           target_time: newTimerTime,
           message: newTimerLabel.trim() || undefined,
           room_id: 'all',
-          notify_whatsapp: newTimerWhatsapp,
+          notify_whatsapp: newTimerWhatsapp || newTimerCallWhatsapp,
+          call_whatsapp: newTimerCallWhatsapp,
         });
         toast('success', `Alarme criado para ${newTimerTime}`);
       } else {
@@ -299,7 +303,8 @@ export function OverviewTab() {
           duration_seconds: Math.round(mins * 60),
           message: newTimerLabel.trim() || undefined,
           room_id: 'all',
-          notify_whatsapp: newTimerWhatsapp,
+          notify_whatsapp: newTimerWhatsapp || newTimerCallWhatsapp,
+          call_whatsapp: newTimerCallWhatsapp,
         });
         toast('success', `Timer de ${mins} min iniciado`);
       }
@@ -790,10 +795,26 @@ export function OverviewTab() {
             <input
               type="checkbox"
               checked={newTimerWhatsapp}
-              onChange={(e) => setNewTimerWhatsapp(e.target.checked)}
+              onChange={(e) => {
+                setNewTimerWhatsapp(e.target.checked);
+                if (!e.target.checked) setNewTimerCallWhatsapp(false);
+              }}
               className="h-4 w-4 rounded accent-amber-500"
             />
             <span>Também avisar no WhatsApp quando tocar</span>
+          </label>
+
+          <label className="flex items-center gap-2.5 rounded-xl border border-white/[0.07] bg-black/20 px-3 py-2.5 text-xs text-zinc-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={newTimerCallWhatsapp}
+              onChange={(e) => {
+                setNewTimerCallWhatsapp(e.target.checked);
+                if (e.target.checked) setNewTimerWhatsapp(true);
+              }}
+              className="h-4 w-4 rounded accent-amber-500"
+            />
+            <span>Disparar ligação de alerta no WhatsApp</span>
           </label>
 
           <div className="flex justify-end gap-2 pt-1">

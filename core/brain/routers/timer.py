@@ -36,6 +36,7 @@ _SNOOZE_RE = re.compile(
 )
 
 _WHATSAPP_RE = re.compile(r'\b(whatsapp|zap|wpp)\b', re.IGNORECASE)
+_CALL_RE = re.compile(r'\b(me\s+lig[ae]|lig[ae]r?\s+(?:no|pelo|via)?\s*(?:whatsapp|zap|wpp|celular)?|liga[cç][aã]o)\b', re.IGNORECASE)
 _ALL_ROOMS_RE = re.compile(r'\b(casa\s+toda|todos\s+os\s+c[oô]modos|todos\s+os\s+sat[eé]lites|em\s+todo\s+lugar)\b', re.IGNORECASE)
 
 # Captura durações compostas e simples:
@@ -138,7 +139,8 @@ def parse_timers(text: str) -> Optional[List[Dict[str, Any]]]:
     if not matches:
         return None
 
-    notify_wa = bool(_WHATSAPP_RE.search(t))
+    notify_wa = bool(_WHATSAPP_RE.search(t)) or bool(_CALL_RE.search(t))
+    call_wa = bool(_WHATSAPP_RE.search(t)) or bool(_CALL_RE.search(t))
     target_room = "all" if _ALL_ROOMS_RE.search(t) else ""
 
     actions: List[Dict[str, Any]] = []
@@ -174,6 +176,8 @@ def parse_timers(text: str) -> Optional[List[Dict[str, Any]]]:
         }
         if notify_wa:
             action_item["notify_whatsapp"] = True
+        if call_wa:
+            action_item["call_whatsapp"] = True
         if target_room:
             action_item["target_room"] = target_room
         actions.append(action_item)

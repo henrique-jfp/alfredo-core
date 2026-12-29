@@ -57,6 +57,7 @@ export const api = {
     message?: string;
     room_id?: string;
     notify_whatsapp?: boolean;
+    call_whatsapp?: boolean;
   }) => fetchFromAPI<TimerItem>('/api/dashboard/timers', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
