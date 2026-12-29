@@ -238,13 +238,20 @@ class SchedulerManager:
                 if should_call_mobile:
                     try:
                         from core.services.home_assistant import HomeAssistantManager
+                        from core.services import whatsapp_notifier as wa
                         ha = HomeAssistantManager()
                         if ha.is_configured():
+                            target_services = None
+                            notify_phone = getattr(timer, "notify_phone", None)
+                            if notify_phone:
+                                res = wa.find_resident_by_phone(db, notify_phone)
+                                if res and getattr(res, "ha_notify_service", None):
+                                    target_services = [res.ha_notify_service]
                             ha_title = "⏰ Alarme — Alfredo" if timer.timer_type == "alarm" else "⏱️ Timer — Alfredo"
                             ha_msg = timer.message or ("Alarme disparado!" if timer.timer_type == "alarm" else "Tempo esgotado!")
-                            sent_mob = await asyncio.to_thread(ha.send_mobile_alarm, ha_title, ha_msg, text_to_speak)
+                            sent_mob = await asyncio.to_thread(ha.send_mobile_alarm, ha_title, ha_msg, text_to_speak, target_services)
                             if sent_mob:
-                                logger.info(f"Timer {timer.id}: alarme mobile enviado para {sent_mob} celular(es) via HA")
+                                logger.info(f"Timer {timer.id}: alarme mobile enviado para {sent_mob} celular(es) via HA (alvo={target_services or 'todos'})")
                     except Exception as e_ha:
                         logger.error(f"Erro ao enviar alarme mobile do timer {timer.id} via HA: {e_ha}")
                             

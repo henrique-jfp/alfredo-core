@@ -108,6 +108,7 @@ try:
             "ALTER TABLE timers ADD COLUMN notify_whatsapp BOOLEAN DEFAULT 0",
             "ALTER TABLE timers ADD COLUMN call_whatsapp BOOLEAN DEFAULT 0",
             "ALTER TABLE timers ADD COLUMN notify_phone VARCHAR",
+            "ALTER TABLE residents ADD COLUMN ha_notify_service VARCHAR",
         ):
             try:
                 conn.execute(text(_col_sql))

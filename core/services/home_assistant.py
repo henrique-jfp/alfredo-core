@@ -313,11 +313,12 @@ class HomeAssistantManager:
                             "message": message,
                             "data": {
                                 "push": {
+                                    "interruption-level": "time-sensitive",
                                     "sound": {
                                         "name": "default",
                                         "critical": 1,
                                         "volume": 1.0,
-                                    }
+                                    },
                                 }
                             },
                         },

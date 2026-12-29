@@ -280,5 +280,6 @@ class Resident(Base):
     notify_lists = Column(Boolean, default=True)
     notify_baby = Column(Boolean, default=True)
     can_command = Column(Boolean, default=True)
+    ha_notify_service = Column(String, nullable=True)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
