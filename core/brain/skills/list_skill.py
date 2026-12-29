@@ -355,6 +355,23 @@ class ListSkill(Skill):
             }
             
         if action == "clear":
+            # Trava de segurança: se o usuário mencionou um item específico para remover
+            # (ex: "remover filtro da lista utilidade") e não pediu para limpar/esvaziar tudo,
+            # redireciona para 'remove' para NUNCA apagar a lista inteira por engano!
+            if _text:
+                low_txt = _text.lower()
+                has_explicit_wipe = bool(re.search(r"\b(?:limp[ae]|limpar|esvazi[ae]|esvaziar|toda|tudo|todos|inteira|zer[ae]|zerar)\b", low_txt))
+                item_in_txt = re.search(
+                    r"\b(?:remove|remover|remova|tira|tirar|tire|apaga|apagar|apague|exclui|excluir|exclua|deleta|deletar|delete)\s+(.+?)\s+(?:da|de)\s+(?:minha\s+|nossa\s+)?lista\b",
+                    low_txt,
+                )
+                if item_in_txt and not has_explicit_wipe:
+                    logger.warning(f"[ListSkill] Redirecionando 'clear' -> 'remove' (item detectado: '{item_in_txt.group(1)}')")
+                    action = "remove"
+                    if not items and not kwargs.get("item") and not kwargs.get("item_name"):
+                        kwargs = dict(kwargs, item_name=item_in_txt.group(1).strip())
+
+        if action == "clear":
             resolved = self._resolve_existing_list_type(db, list_type) or list_type
             friendly = self._friendly_title(resolved)
             items_db = db.query(models.ListItem).filter(
@@ -466,28 +483,76 @@ class ListSkill(Skill):
         elif action == "remove":
             resolved = self._resolve_existing_list_type(db, list_type) or list_type
             friendly = self._friendly_title(resolved)
-            item_name = kwargs.get("item", "").strip()
-            if not item_name and "item_name" in kwargs:
-                item_name = kwargs.get("item_name", "").strip()
-                
-            if not item_name and _text:
-                match = re.search(r'(?:remova|remover|apague|apagar|tire|tirar|exclua|excluir)\s+(.*)', _text.lower())
+
+            # Aceita items=[...] (Gemini), item="...", item_name="..." ou extração de _text
+            raw_targets: list[str] = []
+            if items:
+                raw_targets = [str(i).strip() for i in items if str(i).strip()]
+            elif kwargs.get("item"):
+                raw_targets = [str(kwargs.get("item")).strip()]
+            elif kwargs.get("item_name"):
+                raw_targets = [
+                    p.strip()
+                    for p in re.split(r'\s+e\s+|,\s*', str(kwargs.get("item_name")))
+                    if p.strip()
+                ]
+            elif _text:
+                match = re.search(
+                    r'(?:remova|remover|remove|apague|apagar|apaga|tire|tirar|tira|exclua|excluir|exclui|delete|deletar|deleta)\s+(.+?)(?:\s+(?:da|de)\s+(?:minha\s+|nossa\s+)?lista.*|$)',
+                    _text.lower(),
+                )
                 if match:
-                    item_name = match.group(1).strip()
-                    item_name = re.sub(r'(na minha lista.*|da minha lista.*|da lista.*|de compras|de tarefas)$', '', item_name).strip()
-                    
-            if not item_name:
+                    raw_targets = [
+                        p.strip()
+                        for p in re.split(r'\s+e\s+|,\s*', match.group(1).strip())
+                        if p.strip()
+                    ]
+
+            # Remove artigos iniciais ("o filtro" -> "filtro", "a maçã" -> "maçã")
+            targets = []
+            for t in raw_targets:
+                cleaned_t = re.sub(r'^(?:o|a|os|as|um|uma|uns|umas|item)\s+', '', t, flags=re.IGNORECASE).strip(" .!?,")
+                if cleaned_t:
+                    targets.append(cleaned_t)
+
+            if not targets:
                 return {"error": "Nenhum item fornecido para remover", "direct_response": "Não entendi o nome do item que você quer remover."}
-            item = db.query(models.ListItem).filter(
-                models.ListItem.list_type == resolved,
-                models.ListItem.content.ilike(f"%{item_name}%")
-            ).first()
-            if item:
-                db.delete(item)
+
+            import unicodedata
+            def _norm(s: str) -> str:
+                return ''.join(c for c in unicodedata.normalize('NFD', (s or '').lower()) if unicodedata.category(c) != 'Mn').strip()
+
+            all_list_items = db.query(models.ListItem).filter(
+                models.ListItem.list_type == resolved
+            ).all()
+
+            removed_names = []
+            not_found_names = []
+            for target_name in targets:
+                tn = _norm(target_name)
+                found_item = None
+                for candidate in all_list_items:
+                    if tn in _norm(candidate.content):
+                        found_item = candidate
+                        break
+                if found_item:
+                    removed_names.append(found_item.content)
+                    all_list_items.remove(found_item)
+                    db.delete(found_item)
+                else:
+                    not_found_names.append(target_name)
+
+            if removed_names:
                 db.commit()
-                return {"direct_response": f"Pronto, apaguei {item.content} da {friendly}.", "status": "success"}
-            else:
-                return {"direct_response": f"Não encontrei {item_name} na {friendly}.", "status": "fail"}
+                rem_str = removed_names[0] if len(removed_names) == 1 else ", ".join(removed_names[:-1]) + " e " + removed_names[-1]
+                msg = f"Pronto, removi {rem_str} da {friendly}."
+                if not_found_names:
+                    nf_str = ", ".join(not_found_names)
+                    msg += f" Não encontrei {nf_str}."
+                return {"direct_response": msg, "status": "success", "removed": removed_names}
+
+            nf_str = ", ".join(not_found_names)
+            return {"direct_response": f"Não encontrei {nf_str} na {friendly}.", "status": "fail"}
 
         elif action in ("add", "create"):
             explicit_create = (action == "create") or self._is_explicit_create(_text)

@@ -114,6 +114,7 @@ class AgentRouter:
                             "- Lista padrão (quando o usuário não especifica outra): use list_type='compras'.\n"
                             "- Listas específicas (ex: utilidades, shopee, churrasco, farmácia): use list_type='compras_<nome>'.\n"
                             "- Quando o usuário pedir para CRIAR uma nova lista (com ou sem itens), use action='create' com list_type='compras_<nome>' e items=[...].\n"
+                            "- Quando o usuário pedir para REMOVER/TIRAR/APAGAR um ou mais itens específicos (ex: 'remover filtro da lista utilidade'), use SEMPRE action='remove' com items=[...]. NUNCA use action='clear' para remover um item específico — 'clear' é APENAS para limpar/esvaziar a lista inteira.\n"
                             "- Quando o usuário perguntar quais listas existem, use action='list_all'."
                         ),
                         "parameters": {
