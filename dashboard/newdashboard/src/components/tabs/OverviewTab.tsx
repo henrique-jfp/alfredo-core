@@ -814,7 +814,7 @@ export function OverviewTab() {
               }}
               className="h-4 w-4 rounded accent-amber-500"
             />
-            <span>Disparar ligação de alerta no WhatsApp</span>
+            <span>Tocar alarme alto no celular (App Home Assistant)</span>
           </label>
 
           <div className="flex justify-end gap-2 pt-1">

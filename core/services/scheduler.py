@@ -220,7 +220,7 @@ class SchedulerManager:
 
                 # Notificação via WhatsApp: sempre quando configurado OU como fallback se nenhum satélite recebeu
                 should_notify_wa = bool(getattr(timer, "notify_whatsapp", False)) or (sent_satellite == 0)
-                should_call_wa = bool(getattr(timer, "call_whatsapp", False))
+                should_call_mobile = bool(getattr(timer, "call_whatsapp", False)) or (timer.timer_type == "alarm")
                 if should_notify_wa:
                     try:
                         from core.services import whatsapp_notifier as wa
@@ -231,16 +231,22 @@ class SchedulerManager:
                         else:
                             sent_wa = await asyncio.to_thread(wa.send_to_residents, db, wa_text, "commands")
                             logger.info(f"Timer {timer.id} notificado no WhatsApp para {sent_wa} morador(es)")
-
-                        if should_call_wa:
-                            # Pequena pausa para a mensagem chegar na barra de notificação antes da chamada tocar
-                            await asyncio.sleep(1.5)
-                            if notify_phone:
-                                await asyncio.to_thread(wa.send_call_offer, notify_phone, False, 10)
-                            else:
-                                await asyncio.to_thread(wa.call_residents, db, "commands", 10)
                     except Exception as e_wa:
                         logger.error(f"Erro ao notificar timer {timer.id} no WhatsApp: {e_wa}")
+
+                # Alarme sonoro real nos celulares via Home Assistant App (Samsung TTS alarm_stream_max / iPhone Critical Alert)
+                if should_call_mobile:
+                    try:
+                        from core.services.home_assistant import HomeAssistantManager
+                        ha = HomeAssistantManager()
+                        if ha.is_configured():
+                            ha_title = "⏰ Alarme — Alfredo" if timer.timer_type == "alarm" else "⏱️ Timer — Alfredo"
+                            ha_msg = timer.message or ("Alarme disparado!" if timer.timer_type == "alarm" else "Tempo esgotado!")
+                            sent_mob = await asyncio.to_thread(ha.send_mobile_alarm, ha_title, ha_msg, text_to_speak)
+                            if sent_mob:
+                                logger.info(f"Timer {timer.id}: alarme mobile enviado para {sent_mob} celular(es) via HA")
+                    except Exception as e_ha:
+                        logger.error(f"Erro ao enviar alarme mobile do timer {timer.id} via HA: {e_ha}")
                             
             if expired_timers:
                 db.commit()

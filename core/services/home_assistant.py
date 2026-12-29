@@ -265,3 +265,90 @@ class HomeAssistantManager:
             return resp.status_code == 200
         except requests.RequestException:
             return False
+
+    def get_mobile_notify_services(self) -> list[str]:
+        """Lista todos os serviços notify.mobile_app_* registrados no Home Assistant."""
+        if not self.is_configured():
+            return []
+        try:
+            services = self._request("GET", "/api/services")
+            for dom in services:
+                if dom.get("domain") == "notify":
+                    return sorted(
+                        s for s in dom.get("services", {}).keys()
+                        if s.startswith("mobile_app_")
+                    )
+        except Exception as e:
+            logger.warning(f"Falha ao listar mobile_app_* no HA: {e}")
+        return []
+
+    def send_mobile_alarm(
+        self,
+        title: str,
+        message: str,
+        tts_text: str | None = None,
+        services: list[str] | None = None,
+    ) -> int:
+        """Dispara alerta sonoro alto nos celulares conectados ao Home Assistant.
+        - Android (Samsung): notificação de alta prioridade + TTS no canal alarm_stream_max (fura silencioso).
+        - iPhone (iOS): Critical Alert (fura silencioso/Foco).
+        """
+        if not self.is_configured():
+            return 0
+        targets = services if services is not None else self.get_mobile_notify_services()
+        if not targets:
+            return 0
+
+        spoken = tts_text or message
+        sent = 0
+        for svc in targets:
+            is_ios = any(tok in svc.lower() for tok in ("iphone", "ipad", "ios"))
+            try:
+                if is_ios:
+                    self._request(
+                        "POST",
+                        f"/api/services/notify/{svc}",
+                        json_body={
+                            "title": title,
+                            "message": message,
+                            "data": {
+                                "push": {
+                                    "sound": {
+                                        "name": "default",
+                                        "critical": 1,
+                                        "volume": 1.0,
+                                    }
+                                }
+                            },
+                        },
+                    )
+                else:
+                    # 1. Banner visível na barra de notificações
+                    self._request(
+                        "POST",
+                        f"/api/services/notify/{svc}",
+                        json_body={
+                            "title": title,
+                            "message": message,
+                            "data": {"ttl": 0, "priority": "high"},
+                        },
+                    )
+                    # 2. Fala em voz alta no canal de alarme (fura silencioso/vibração)
+                    self._request(
+                        "POST",
+                        f"/api/services/notify/{svc}",
+                        json_body={
+                            "message": "TTS",
+                            "data": {
+                                "tts_text": spoken,
+                                "media_stream": "alarm_stream_max",
+                                "ttl": 0,
+                                "priority": "high",
+                            },
+                        },
+                    )
+                sent += 1
+                logger.info(f"📱 Alarme mobile enviado via HA para notify.{svc}")
+            except Exception as e:
+                logger.error(f"Erro ao enviar alarme mobile para notify.{svc}: {e}")
+        return sent
