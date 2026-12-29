@@ -62,6 +62,8 @@ class TestTimerRouter(unittest.TestCase):
     def test_absolute_alarm_defers_to_skill(self):
         self.assertIsNone(parse_timers("alarme para as 7 horas"))
         self.assertIsNone(parse_timers("me acorde às 7h30"))
+        # Frase conversacional com "de novo" deve ir para a IA extrair o contexto real
+        self.assertIsNone(parse_timers("acabei de botar o matheus para mamar, me lembre de novo em 3 horas"))
 
     def test_format_duration_pt(self):
         self.assertEqual(format_duration_pt(45), "45 segundos")

@@ -129,6 +129,11 @@ def parse_timers(text: str) -> Optional[List[Dict[str, Any]]]:
     if re.search(r'\b(?:às|as|para\s+as|pras?)\s+\d{1,2}(?:[:h]\d{2})?\b', t, re.IGNORECASE) and not re.search(r'\bdaqui\s+a\b', t, re.IGNORECASE):
         return None
 
+    # Se a frase usa referência anafórica ("me lembre de novo", "avisa novamente") com contexto antes,
+    # deixa a IA extrair o motivo real da frase (ex: "acabei de botar o matheus para mamar, me lembre de novo em 3 horas").
+    if re.search(r'\b(?:de\s+novo|novamente)\b', t, re.IGNORECASE):
+        return None
+
     matches = list(_DURATION_RE.finditer(t))
     if not matches:
         return None
