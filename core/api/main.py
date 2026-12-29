@@ -105,6 +105,8 @@ try:
             "ALTER TABLE routines ADD COLUMN skip_holidays BOOLEAN DEFAULT 0",
             "ALTER TABLE routines ADD COLUMN skipped_date VARCHAR",
             "ALTER TABLE routines ADD COLUMN notify_whatsapp BOOLEAN DEFAULT 0",
+            "ALTER TABLE timers ADD COLUMN notify_whatsapp BOOLEAN DEFAULT 0",
+            "ALTER TABLE timers ADD COLUMN notify_phone VARCHAR",
         ):
             try:
                 conn.execute(text(_col_sql))

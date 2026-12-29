@@ -50,6 +50,20 @@ export const api = {
   getHistory: () => fetchFromAPI<HistoryItem[]>('/api/dashboard/history'),
   getLists: () => fetchFromAPI<{ compras: ListItem[]; tarefas: ListItem[] }>('/api/dashboard/lists'),
   getTimers: () => fetchFromAPI<TimerItem[]>('/api/dashboard/timers'),
+  createTimer: (data: {
+    timer_type: 'timer' | 'alarm';
+    duration_seconds?: number;
+    target_time?: string;
+    message?: string;
+    room_id?: string;
+    notify_whatsapp?: boolean;
+  }) => fetchFromAPI<TimerItem>('/api/dashboard/timers', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  }),
+  snoozeTimer: (id: number, minutes = 5) =>
+    fetchFromAPI<{ status: string; expires_at: string }>(`/api/dashboard/timers/${id}/snooze?minutes=${minutes}`, { method: 'POST' }),
   deleteTimer: (id: number) => fetchFromAPI<{ success: boolean }>(`/api/dashboard/timers/${id}`, { method: 'DELETE' }),
   getSatellites: () => fetchFromAPI<Satellite[]>('/api/satellite/devices'),
   getRoutines: () => fetchFromAPI<Routine[]>('/api/dashboard/routines'),

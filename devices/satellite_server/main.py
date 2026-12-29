@@ -1808,9 +1808,27 @@ def _on_tts_end(data: dict) -> None:
     _stop_playback(force=False)  # Não corta o áudio — espera até 60s para o buffer acabar
 
 
+def _play_short_chime(max_seconds: int = 2) -> None:
+    """Toca um toque curto de alerta (alarm.wav) para chamar atenção antes de falar um timer."""
+    alarm_file = os.path.join(os.path.dirname(__file__), "alarm.wav")
+    if not os.path.exists(alarm_file):
+        alarm_file = os.path.join(os.path.dirname(os.path.dirname(__file__)), "alarm.wav")
+    if os.path.exists(alarm_file):
+        try:
+            subprocess.run(
+                ["timeout", str(max_seconds), "aplay", "-q", alarm_file],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except Exception as e:
+            log.debug("Falha ao tocar chime: %s", e)
+
+
 @_ws_handler("timer_expired")
 def _on_timer_expired(data: dict) -> None:
     log.info("🚨 BIP BIP BIP! ⏰ %s (Duração: %ss)", data.get("message"), data.get("duration_seconds"))
+    # Fallback sonoro real caso o TTS tenha falhado (nunca morre em silêncio)
+    threading.Thread(target=_play_short_chime, args=(6,), daemon=True).start()
 
 
 @_ws_handler("play_alarm")
@@ -1844,23 +1862,32 @@ def _on_update_wake_word(data: dict) -> None:
 def _on_play_audio(data: dict) -> None:
     s = STATE
     audio_url = data.get("url")
-    log.info("🎵 [SATÉLITE] Comando de tocar stream (live/música): %s", audio_url)
+    with_chime = bool(data.get("chime", False))
+    log.info("🎵 [SATÉLITE] Comando de tocar stream (live/música): %s (chime=%s)", audio_url, with_chime)
     _stop_current_music()
-    try:
-        s.current_music_process = subprocess.Popen(
-            ["mplayer", "-novideo", audio_url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-        )
-    except FileNotFoundError:
+
+    def _launch_player() -> None:
+        if with_chime:
+            s.set_playing(True)
+            _play_short_chime(max_seconds=2)
         try:
             s.current_music_process = subprocess.Popen(
-                ["cvlc", "--no-video", audio_url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                ["mplayer", "-novideo", audio_url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
             )
         except FileNotFoundError:
-            log.error("⚠️ Nenhum player de áudio instalado. Instale: sudo apt install mplayer")
-            return
-    if s.current_music_process:
-        s.set_playing(True)
-        threading.Thread(target=_watch_music_process, args=(s.current_music_process,), daemon=True).start()
+            try:
+                s.current_music_process = subprocess.Popen(
+                    ["cvlc", "--no-video", audio_url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                )
+            except FileNotFoundError:
+                log.error("⚠️ Nenhum player de áudio instalado. Instale: sudo apt install mplayer")
+                s.set_playing(False)
+                return
+        if s.current_music_process:
+            s.set_playing(True)
+            _watch_music_process(s.current_music_process)
+
+    threading.Thread(target=_launch_player, daemon=True).start()
 
 
 @_ws_handler("stop_audio")

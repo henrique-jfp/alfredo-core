@@ -44,6 +44,8 @@ export interface TimerItem {
   timer_type: 'timer' | 'alarm';
   message: string;
   expires_at: string;
+  room_id?: string;
+  notify_whatsapp?: boolean;
 }
 
 export interface Satellite {

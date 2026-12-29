@@ -71,6 +71,8 @@ class Timer(Base):
     expires_at = Column(DateTime(timezone=True), nullable=False, index=True)
     message = Column(String, nullable=True)
     timer_type = Column(String, default="timer")
+    notify_whatsapp = Column(Boolean, default=False)
+    notify_phone = Column(String, nullable=True)
     is_active = Column(Boolean, default=True, index=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 

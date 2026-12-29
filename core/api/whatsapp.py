@@ -321,6 +321,7 @@ async def _process_webhook_command(
             "room_id": default_room,
             "device_id": f"whatsapp:{resident.name}",
             "user_name": resident.name,
+            "sender_phone": resident.phone,
             "ws_tasks": [],
             "source": "whatsapp",
         }

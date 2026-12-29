@@ -379,21 +379,102 @@ def get_lists(db: Session = Depends(get_db)):
         "tarefas": tarefas
     }
 
+class TimerCreate(BaseModel):
+    timer_type: str = "timer"  # "timer" ou "alarm"
+    duration_seconds: Optional[int] = None
+    target_time: Optional[str] = None  # "HH:MM" para alarmes
+    message: Optional[str] = None
+    room_id: str = "all"
+    notify_whatsapp: bool = True
+
+
 @router.get("/timers")
 def get_timers(db: Session = Depends(get_db)):
     """Retorna todos os timers e lembretes ativos."""
     timers = db.query(models.Timer).filter(models.Timer.is_active == True).order_by(models.Timer.expires_at.asc()).all()
-    
+
     return [
         {
             "id": t.id,
             "room_id": t.room_id,
             "duration_seconds": t.duration_seconds,
-            "expires_at": t.expires_at.isoformat() + "Z" if t.expires_at else None,
+            "expires_at": (t.expires_at.isoformat() + "Z") if (t.expires_at and not t.expires_at.tzinfo) else (t.expires_at.isoformat() if t.expires_at else None),
             "message": t.message,
-            "timer_type": t.timer_type
+            "timer_type": t.timer_type,
+            "notify_whatsapp": bool(getattr(t, "notify_whatsapp", False)),
         } for t in timers
     ]
+
+
+@router.post("/timers")
+def create_timer(payload: TimerCreate, db: Session = Depends(get_db)):
+    """Cria um novo timer ou alarme pelo Dashboard."""
+    now_sp = datetime.now(TZ)
+    is_alarm = payload.timer_type == "alarm"
+
+    if is_alarm:
+        if not payload.target_time or ":" not in payload.target_time:
+            raise HTTPException(status_code=400, detail="Informe o horário no formato HH:MM para alarmes.")
+        try:
+            hh, mm = map(int, payload.target_time.strip().split(":", 1))
+            if not (0 <= hh <= 23 and 0 <= mm <= 59):
+                raise ValueError()
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Horário inválido. Use HH:MM (ex: 07:30).")
+        target_dt = now_sp.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        if target_dt <= now_sp:
+            target_dt += timedelta(days=1)
+        duration_seconds = int((target_dt - now_sp).total_seconds())
+        expires_at = target_dt.astimezone(timezone.utc)
+    else:
+        duration_seconds = int(payload.duration_seconds or 0)
+        if duration_seconds <= 0:
+            raise HTTPException(status_code=400, detail="Informe uma duração maior que zero.")
+        expires_at = datetime.now(timezone.utc) + timedelta(seconds=duration_seconds)
+
+    new_timer = models.Timer(
+        room_id=payload.room_id or "all",
+        duration_seconds=duration_seconds,
+        expires_at=expires_at,
+        message=(payload.message or "").strip() or None,
+        timer_type="alarm" if is_alarm else "timer",
+        notify_whatsapp=bool(payload.notify_whatsapp),
+        is_active=True,
+    )
+    db.add(new_timer)
+    db.commit()
+    db.refresh(new_timer)
+
+    from core.services.scheduler import wakeup_scheduler
+    wakeup_scheduler()
+
+    return {
+        "id": new_timer.id,
+        "room_id": new_timer.room_id,
+        "duration_seconds": new_timer.duration_seconds,
+        "expires_at": new_timer.expires_at.isoformat() if new_timer.expires_at.tzinfo else new_timer.expires_at.isoformat() + "Z",
+        "message": new_timer.message,
+        "timer_type": new_timer.timer_type,
+        "notify_whatsapp": bool(new_timer.notify_whatsapp),
+    }
+
+
+@router.post("/timers/{timer_id}/snooze")
+def snooze_timer(timer_id: int, minutes: int = 5, db: Session = Depends(get_db)):
+    """Adia um timer/alarme ativo em N minutos (padrão: +5 min)."""
+    timer = db.query(models.Timer).filter(models.Timer.id == timer_id, models.Timer.is_active == True).first()
+    if not timer:
+        raise HTTPException(status_code=404, detail="Timer não encontrado.")
+    extra_sec = max(60, int(minutes) * 60)
+    base_exp = timer.expires_at if timer.expires_at.tzinfo else timer.expires_at.replace(tzinfo=timezone.utc)
+    now_utc = datetime.now(timezone.utc)
+    timer.expires_at = max(base_exp, now_utc) + timedelta(seconds=extra_sec)
+    timer.duration_seconds = int((timer.expires_at - now_utc).total_seconds())
+    db.commit()
+    from core.services.scheduler import wakeup_scheduler
+    wakeup_scheduler()
+    return {"status": "success", "expires_at": timer.expires_at.isoformat()}
+
 
 @router.delete("/timers/{timer_id}")
 def delete_timer(timer_id: int, db: Session = Depends(get_db)):

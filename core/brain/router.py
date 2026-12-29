@@ -139,16 +139,18 @@ class AgentRouter:
                     },
                     {
                         "name": "manage_timer",
-                        "description": "GERENCIAR ALARMES E TIMERS: use esta ferramenta OBRIGATORIAMENTE para criar, listar ou deletar alarmes, despertadores ou cronômetros. Se o usuário pedir múltiplos timers na mesma frase, CHAME ESTA FERRAMENTA MÚLTIPLAS VEZES (uma para cada timer). NUNCA responda que o alarme foi criado sem acionar esta ferramenta.",
+                        "description": "GERENCIAR ALARMES E TIMERS: use esta ferramenta OBRIGATORIAMENTE para criar, listar, adiar (soneca) ou deletar alarmes, despertadores ou cronômetros. Se o usuário pedir múltiplos timers na mesma frase, CHAME ESTA FERRAMENTA MÚLTIPLAS VEZES (uma para cada timer). NUNCA responda que o alarme foi criado sem acionar esta ferramenta.",
                         "parameters": {
                             "type": "object",
                             "properties": {
-                                "action": {"type": "string", "description": "Ação a realizar: 'create', 'list' ou 'delete'"},
-                                "duration_seconds": {"type": "integer", "description": "Duração em segundos para timers relativos (ex: daqui a 5 min = 300)"},
+                                "action": {"type": "string", "description": "Ação a realizar: 'create', 'list', 'delete' ou 'snooze' (soneca)"},
+                                "duration_seconds": {"type": "integer", "description": "Duração em segundos para timers relativos ou soneca (ex: daqui a 5 min = 300)"},
                                 "target_hour": {"type": "integer", "description": "Hora absoluta (0-23) para alarmes ou despertadores (ex: às 7 da manhã = 7, às 3 da tarde = 15)"},
                                 "target_minute": {"type": "integer", "description": "Minuto absoluto (0-59) para alarmes (ex: 7h43 = 43). Padrão é 0."},
-                                "message": {"type": "string", "description": "Mensagem ou motivo do alarme/lembrete"},
-                                "target_room": {"type": "string", "description": "Cômodo onde o timer/alarme deve tocar. Use 'all' para tocar na casa toda, ou um ID específico. Deixe vazio para usar o cômodo atual."}
+                                "message": {"type": "string", "description": "Mensagem ou motivo do alarme/lembrete (ou nome do timer ao cancelar)"},
+                                "target_room": {"type": "string", "description": "Cômodo onde o timer/alarme deve tocar. Use 'all' para tocar na casa toda, ou um ID específico. Deixe vazio para usar o cômodo atual."},
+                                "notify_whatsapp": {"type": "boolean", "description": "Se True, envia também uma notificação no WhatsApp quando o timer/alarme disparar."},
+                                "cancel_all": {"type": "boolean", "description": "Para action='delete': se True, cancela todos os timers/alarmes ativos."}
                             },
                             "required": ["action"]
                         }

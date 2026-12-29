@@ -133,44 +133,57 @@ class SchedulerManager:
             for timer in expired_timers:
                 logger.info(f"Timer {timer.id} expirou para a sala {timer.room_id}!")
                 timer.is_active = False
-                
-                # Gera notificação
+
+                # Gera notificação para satélites do cômodo (com fallback para qualquer satélite online)
                 if timer.room_id == "all":
                     devices = db.query(models.Device).all()
                 else:
                     devices = db.query(models.Device).filter(models.Device.room_id == timer.room_id).all()
                 active_connections = self.get_active_connections_cb()
-                
-                # Se for "timer", gera o áudio TTS. Se for "alarm", o satélite cuida do som.
-                tts_filename = None
-                if timer.timer_type == "timer":
-                    if timer.message:
-                        # Gera mensagem diretamente sem passar pelo router/LLM
-                        # para evitar que o SemanticRouter intercepte e crie novos timers
-                        text_to_speak = f"Com licença! O seu lembrete acabou de tocar: {timer.message}."
+
+                connected_devices = []
+                for device in devices:
+                    ws = active_connections.get(device.device_id)
+                    if ws:
+                        connected_devices.append((device.device_id, ws))
+
+                # Fallback de segurança: se o cômodo do timer não tiver satélite conectado
+                # (ex.: criado pelo WhatsApp ou Dashboard), toca em todos os satélites online!
+                if not connected_devices and active_connections:
+                    logger.info(
+                        f"Timer {timer.id}: nenhum satélite conectado em '{timer.room_id}', "
+                        f"usando fallback para {len(active_connections)} satélite(s) online."
+                    )
+                    connected_devices = list(active_connections.items())
+
+                # Monta mensagem legível
+                from core.brain.skills.timer_skill import format_duration_pt
+                if timer.message:
+                    if timer.timer_type == "alarm":
+                        text_to_speak = f"Atenção! O seu alarme tocou: {timer.message}."
+                        wa_text = f"⏰ *Alarme disparado!*\n{timer.message}"
                     else:
-                        dur = timer.duration_seconds
-                        if dur < 60:
-                            desc = f"{dur} segundos"
-                        elif dur < 3600:
-                            mins = dur // 60
-                            desc = f"{mins} minuto{'s' if mins > 1 else ''}"
-                        else:
-                            hrs = dur // 3600
-                            desc = f"{hrs} hora{'s' if hrs > 1 else ''}"
-                            
-                        # Gera mensagem diretamente sem passar pelo router/LLM
-                        # para evitar que o SemanticRouter intercepte e crie novos timers
-                        text_to_speak = f"Com licença! O seu timer de {desc} finalizou!"
-                    
+                        text_to_speak = f"Atenção! O seu timer acabou: {timer.message}."
+                        wa_text = f"⏱️ *Timer finalizado!*\n{timer.message}"
+                else:
+                    desc = format_duration_pt(timer.duration_seconds)
+                    if timer.timer_type == "alarm":
+                        text_to_speak = "Atenção! O seu alarme está tocando."
+                        wa_text = "⏰ *Alarme disparado!*"
+                    else:
+                        text_to_speak = f"Atenção! O seu timer de {desc} finalizou!"
+                        wa_text = f"⏱️ *Timer de {desc} finalizado!*"
+
+                # Gera TTS para timer (e opcionalmente para alarmes com rótulo)
+                tts_filename = None
+                if timer.timer_type == "timer" and connected_devices:
                     tts_filename = f"timer_{timer.id}_{int(time.time())}.wav"
                     temp_dir = os.path.join(os.getcwd(), "tmp")
                     os.makedirs(temp_dir, exist_ok=True)
                     output_filepath = os.path.join(temp_dir, tts_filename)
-                    
+
                     try:
                         tts_engine = get_tts_engine()
-                        # Usa a voz configurada no banco se houver
                         voice_setting = db.query(models.Setting).filter(models.Setting.key == "assistant_voice").first()
                         chosen_voice = voice_setting.value if voice_setting else "pt-BR-FranciscaNeural"
                         tts_engine.reload_voice(chosen_voice)
@@ -178,35 +191,47 @@ class SchedulerManager:
                     except Exception as e:
                         logger.error(f"Erro ao gerar áudio do cronômetro: {e}")
                         tts_filename = None
-                
-                connected_devices = []
-                for device in devices:
-                    ws = active_connections.get(device.device_id)
-                    if ws:
-                        connected_devices.append((device, ws))
-                        
-                for device, ws in connected_devices:
+
+                sent_satellite = 0
+                for dev_id, ws in connected_devices:
                     try:
                         if timer.timer_type == "alarm":
                             await ws.send_json({
                                 "type": "play_alarm",
-                                "message": timer.message or "Despertador tocando!"
+                                "message": timer.message or "Despertador tocando!",
                             })
                         else:
                             if tts_filename:
                                 await ws.send_json({
                                     "type": "play_audio",
-                                    "url": f"http://127.0.0.1:10001/api/audio/{tts_filename}"
+                                    "url": f"http://127.0.0.1:10001/api/audio/{tts_filename}",
+                                    "chime": True,
                                 })
                             else:
                                 await ws.send_json({
                                     "type": "timer_expired",
                                     "message": timer.message or "Tempo esgotado!",
-                                    "duration_seconds": timer.duration_seconds
+                                    "duration_seconds": timer.duration_seconds,
                                 })
-                        logger.info(f"Notificação enviada ao device {device.device_id}")
+                        sent_satellite += 1
+                        logger.info(f"Notificação de timer {timer.id} enviada ao satélite {dev_id}")
                     except Exception as e:
-                        logger.error(f"Erro ao enviar aviso para o device {device.device_id}: {e}")
+                        logger.error(f"Erro ao enviar aviso para o satélite {dev_id}: {e}")
+
+                # Notificação via WhatsApp: sempre quando configurado OU como fallback se nenhum satélite recebeu
+                should_notify_wa = bool(getattr(timer, "notify_whatsapp", False)) or (sent_satellite == 0)
+                if should_notify_wa:
+                    try:
+                        from core.services import whatsapp_notifier as wa
+                        notify_phone = getattr(timer, "notify_phone", None)
+                        if notify_phone:
+                            await asyncio.to_thread(wa.send_text, notify_phone, wa_text)
+                            logger.info(f"Timer {timer.id} notificado no WhatsApp ({notify_phone})")
+                        else:
+                            sent_wa = await asyncio.to_thread(wa.send_to_residents, db, wa_text, "commands")
+                            logger.info(f"Timer {timer.id} notificado no WhatsApp para {sent_wa} morador(es)")
+                    except Exception as e_wa:
+                        logger.error(f"Erro ao notificar timer {timer.id} no WhatsApp: {e_wa}")
                             
             if expired_timers:
                 db.commit()
