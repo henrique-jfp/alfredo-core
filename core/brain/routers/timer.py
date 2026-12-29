@@ -155,7 +155,7 @@ def parse_timers(text: str) -> Optional[List[Dict[str, Any]]]:
         segment = t[seg_start:seg_end]
 
         label = ""
-        label_match = re.search(r'^\s*(?:para|pra|de|sobre)\s+(.+?)(?:\s*(?:,|e\s+daqui|e\s+em|e\s+outro|e\s+mais|e)\s*$|$)', segment, re.IGNORECASE)
+        label_match = re.search(r'^\s*(?:para|pra|de|sobre|que)\s+(.+?)(?:\s*(?:,|e\s+daqui|e\s+em|e\s+outro|e\s+mais|e)\s*$|$)', segment, re.IGNORECASE)
         if label_match:
             label = label_match.group(1).strip(" .!?,")
             # Remove menções de canal/cômodo do rótulo

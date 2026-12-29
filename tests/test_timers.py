@@ -30,6 +30,10 @@ class TestTimerRouter(unittest.TestCase):
         res3 = parse_timers("marca 1h30 para o assado")
         self.assertEqual(res3[0]["duration"], 5400)
 
+        res4 = parse_timers("Me avise em 2h30 que preciso dar o peito")
+        self.assertEqual(res4[0]["duration"], 9000)
+        self.assertEqual(res4[0]["label"], "preciso dar o peito")
+
     def test_multiple_timers_and_whatsapp_flag(self):
         res = parse_timers("me avisa em 5 minutos para o ovo e 10 minutos para o arroz no whatsapp")
         self.assertIsNotNone(res)
