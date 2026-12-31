@@ -447,17 +447,24 @@ def _tv_volume_absolute(target: int) -> None:
 
 
 def _handle_tv(text: str) -> bool:
-    # Palavras-chave que indicam comando direto pra TV sem precisar falar "TV"
-    direct_commands = {
-        "netflix", "youtube", "prime video", "amazon prime", "samsung tv plus", "samsung tv",
-        "play", "tocar", "iniciar", "continua",
-        "pause", "pausar", "pausa",
-        "voltar", "volta",
-        "home", "menu", "inicio",
-        "chama a bixby", "bixby", "alexa da tv", "assistente da tv"
+    # Nunca sequestrar comandos de timer/alarme/música/listas que contenham "iniciar", "tocar", "voltar", etc.
+    if _has_any(text, {"timer", "temporizador", "alarme", "despertador", "lembrete", "segundo", "segundos", "minuto", "minutos", "hora", "horas", "musica", "spotify", "lista"}):
+        return False
+
+    # Palavras-chave exclusivas de TV (podem vir em frases maiores)
+    tv_apps = {
+        "netflix", "prime video", "amazon prime", "samsung tv plus", "samsung tv",
+        "chama a bixby", "bixby", "alexa da tv", "assistente da tv",
     }
-    
-    if not _has_any(text, WORD_TV) and not _has_any(text, direct_commands):
+    # Botões genéricos de controle remoto só disparam offline se mencionar TV ou for comando curto (<= 3 palavras)
+    remote_keys = {
+        "youtube", "play", "tocar", "iniciar", "continua",
+        "pause", "pausar", "pausa", "voltar", "volta", "home", "menu", "inicio",
+    }
+    has_tv_word = _has_any(text, WORD_TV)
+    is_short_cmd = len(text.split()) <= 3
+
+    if not has_tv_word and not _has_any(text, tv_apps) and not (is_short_cmd and _has_any(text, remote_keys)):
         return False
 
     # Não sequestrar comandos de TV de outros cômodos (ex: TV do quarto no Hub IR/RF).
