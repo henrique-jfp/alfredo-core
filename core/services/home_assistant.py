@@ -353,3 +353,28 @@ class HomeAssistantManager:
             except Exception as e:
                 logger.error(f"Erro ao enviar alarme mobile para notify.{svc}: {e}")
         return sent
+
+    def ring_phone_burst(
+        self,
+        service_name: str,
+        person_name: str,
+        bursts: int = 3,
+        interval_seconds: float = 3.0,
+    ) -> int:
+        """Dispara uma sequência de alertas altos para localizar um celular perdido."""
+        import time
+
+        title = f"📱 Achando celular — {person_name}"
+        message = f"Ei {person_name}, o seu celular está tocando aqui!"
+        spoken = f"Ei {person_name}, estou aqui! Procurando o seu celular!"
+        sent = 0
+        for idx in range(max(1, bursts)):
+            sent += self.send_mobile_alarm(
+                title=title,
+                message=message,
+                tts_text=spoken,
+                services=[service_name],
+            )
+            if idx + 1 < bursts:
+                time.sleep(interval_seconds)
+        return sent

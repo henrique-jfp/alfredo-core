@@ -23,6 +23,7 @@ from core.brain.skills.news_skill import NewsSkill
 from core.brain.skills.music_skill import MusicSkill
 from core.brain.skills.tv_skill import TVSkill
 from core.brain.skills.youtube_skill import YouTubeSkill
+from core.brain.skills.find_phone_skill import FindPhoneSkill
 from core.brain.skills.routine_skill import RoutineSkill
 from core.brain.skills.smart_home_skill import SmartHomeSkill
 from core.brain.skills.book_reading_skill import BookReadingSkill
@@ -70,7 +71,8 @@ class AgentRouter:
             "web_search": WebSearchSkill(),
             "set_ambient": AmbienceSkill(),
             "stop_ambient": AmbienceSkill(),
-            "announce_message": AnnounceSkill()
+            "announce_message": AnnounceSkill(),
+            "find_phone": FindPhoneSkill(),
         }
         # Groq client será criado sob demanda com a chave selecionada
         self._groq_client_cache = {}
@@ -155,6 +157,16 @@ class AgentRouter:
                                 "cancel_all": {"type": "boolean", "description": "Para action='delete': se True, cancela todos os timers/alarmes ativos."}
                             },
                             "required": ["action"]
+                        }
+                    },
+                    {
+                        "name": "find_phone",
+                        "description": "ACHAR CELULAR PERDIDO: dispara uma sequência de 3 alertas sonoros altos no celular de um morador (Samsung ou iPhone) via Home Assistant para ajudar a encontrar o aparelho em casa.",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "person": {"type": "string", "description": "Nome ou apelido do morador dono do celular (ex: 'Henrique', 'Natasha', 'Nat', ou 'meu' se quem pediu quer achar o próprio celular)."}
+                            }
                         }
                     },
                     {
