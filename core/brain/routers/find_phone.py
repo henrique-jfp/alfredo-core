@@ -1,9 +1,9 @@
 import re
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
 from core.brain.semantic_router import Route
 
 
-def parse_find_phone(text: str) -> Optional[Dict[str, Any]]:
+def parse_find_phone(text: str) -> Optional[List[Dict[str, Any]]]:
     """
     Roteador rápido (<5ms) para localizar celular perdido:
     - "achar celular da natasha" / "acha o celular do henrique"
@@ -39,7 +39,7 @@ def parse_find_phone(text: str) -> Optional[Dict[str, Any]]:
     elif re.search(r'\bmeu\s+(?:celular|telefone|iphone|samsung|aparelho)\b', t, re.IGNORECASE):
         person = "meu"
 
-    return {"person": person}
+    return [{"person": person}]
 
 
 ROUTES = [
