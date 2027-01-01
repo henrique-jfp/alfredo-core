@@ -1559,9 +1559,12 @@ class AgentRouter:
                 if not is_paused_book and not is_expired:
                     session_active = True
                 
-        if not session_active:
-            match = self.semantic_router.match(text)
-            if match:
+        _SESSION_SAFE_FAST_TOOLS = {"manage_smart_device", "manage_tv", "manage_timer", "find_phone"}
+        match = self.semantic_router.match(text)
+        if match and session_active and match[0] not in _SESSION_SAFE_FAST_TOOLS:
+            match = None
+        if match:
+            if True:
                 tool_name, tool_args, direct_response = match
                 
                 # Registra TTFB rápido caso a tool demore muito (o generator só envia chunks)
