@@ -36,16 +36,15 @@ class TestUrgentFixes(unittest.TestCase):
         fake_client.audio.transcriptions.create.side_effect = RuntimeError("Connection error")
         stt._get_client = lambda: fake_client
 
-        fake_genai = MagicMock()
         fake_model = MagicMock()
         fake_model.generate_content.return_value = SimpleNamespace(text="liga a luz")
-        fake_genai.GenerativeModel.return_value = fake_model
 
-        with patch.dict("sys.modules", {"google.generativeai": fake_genai}), \
+        with patch("google.generativeai.configure"), \
+             patch("google.generativeai.GenerativeModel", return_value=fake_model) as mock_cls, \
              patch("core.services.key_manager.next_gemini_key", return_value=("fake-key", 1, 1)):
             res = stt.transcribe_bytes(b"\x00" * 3200)
         self.assertEqual(res, "liga a luz")
-        fake_genai.GenerativeModel.assert_called_with("gemini-3.1-flash-lite")
+        mock_cls.assert_called_with("gemini-3.1-flash-lite")
 
     def test_google_calendar_disables_on_deleted_client(self):
         fake_integ = SimpleNamespace(is_connected=True, token_data='{"token":"x","refresh_token":"r","client_id":"c","client_secret":"s"}')
