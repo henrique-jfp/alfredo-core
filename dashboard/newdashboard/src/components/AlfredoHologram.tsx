@@ -255,41 +255,57 @@ export const AlfredoHologram = React.memo(function AlfredoHologram({
           </svg>
         )}
 
-        {/* Personagem holográfico com transição suave e respiração */}
-        <AnimatePresence mode="sync">
-          <motion.img
+        {/* Personagem holográfico com desintegração e materialização por varredura */}
+        <AnimatePresence mode="wait">
+          <motion.div
             key={state}
-            src={meta.src}
-            alt={`Alfredo — ${meta.label}`}
-            initial={{ opacity: 0, scale: 0.97 }}
+            initial={{
+              opacity: 0,
+              clipPath: 'inset(100% 0% 0% 0%)',
+              filter: `brightness(2.1) blur(3px) drop-shadow(0 0 16px rgba(${meta.rgb}, 0.7))`,
+            }}
             animate={{
               opacity: 1,
+              clipPath: 'inset(0% 0% 0% 0%)',
               scale: 1 + voiceBoost * 0.03,
+              filter: `brightness(${1 + voiceBoost * 0.22}) blur(0px) drop-shadow(0 0 12px rgba(${meta.rgb}, 0.35))`,
             }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.28, ease: 'easeOut' }}
-            className={cn(
-              'pointer-events-none relative z-10 h-full w-full mix-blend-screen',
-              isResponsiveBust
-                ? 'object-cover object-[50%_12%] scale-[1.35] md:object-contain md:object-center md:scale-100'
-                : isBustOnly
-                ? 'object-cover object-[50%_12%] scale-[1.35]'
-                : 'object-contain',
-              state === 'error' ? 'holo-glitch' : 'holo-breathe'
-            )}
-            style={{
-              filter: `brightness(${1 + voiceBoost * 0.22}) drop-shadow(0 0 12px rgba(${meta.rgb}, 0.35))`,
-              maskImage: isBustOnly
-                ? 'linear-gradient(to bottom, black 62%, transparent 100%)'
-                : isResponsiveBust
-                ? undefined
-                : undefined,
-              WebkitMaskImage: isBustOnly
-                ? 'linear-gradient(to bottom, black 62%, transparent 100%)'
-                : undefined,
+            exit={{
+              opacity: 0,
+              clipPath: 'inset(0% 0% 100% 0%)',
+              filter: `brightness(1.9) blur(4px) drop-shadow(0 0 18px rgba(${meta.rgb}, 0.8))`,
             }}
-          />
+            transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+            className="pointer-events-none relative z-10 h-full w-full"
+          >
+            <img
+              src={meta.src}
+              alt={`Alfredo — ${meta.label}`}
+              className={cn(
+                'h-full w-full mix-blend-screen',
+                isResponsiveBust
+                  ? 'object-cover object-[50%_12%] scale-[1.35] md:object-contain md:object-center md:scale-100'
+                  : isBustOnly
+                  ? 'object-cover object-[50%_12%] scale-[1.35]'
+                  : 'object-contain',
+                state === 'error' ? 'holo-glitch' : 'holo-breathe'
+              )}
+            />
+          </motion.div>
         </AnimatePresence>
+
+        {/* Feixe luminoso de materialização a cada troca de estado */}
+        <motion.div
+          key={`beam-${state}`}
+          initial={{ top: '100%', opacity: 0.9 }}
+          animate={{ top: '-10%', opacity: 0 }}
+          transition={{ duration: 0.45, ease: 'easeOut' }}
+          className="pointer-events-none absolute left-0 right-0 z-30 h-1.5"
+          style={{
+            background: `linear-gradient(90deg, transparent 0%, rgba(${meta.rgb}, 0.95) 50%, transparent 100%)`,
+            boxShadow: `0 0 14px rgba(${meta.rgb}, 0.9)`,
+          }}
+        />
 
         {/* Scanlines holográficas sutis passando pela projeção */}
         <div

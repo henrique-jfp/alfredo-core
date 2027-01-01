@@ -1,4 +1,4 @@
-import{r as x,j as W,X as mt}from"./index-K7iO7H_J.js";/*!
+import{r as x,j as W,X as mt}from"./index-CJ8nS1bT.js";/*!
  * 
  *   react-simple-keyboard v3.8.232 (index.modern.esm.js - Modern Browsers bundle, ESM output)
  *   https://github.com/hodgef/react-simple-keyboard
