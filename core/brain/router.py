@@ -1805,6 +1805,13 @@ class AgentRouter:
                 if "_tool_name" not in t_args:
                     t_args["_tool_name"] = t_name
                 logger.info(f"Tool Call detectado no stream: {t_name} ({time.time() - t_start:.2f}s). Executando...")
+                if t_name in {"web_search"}:
+                    on_slow_tool = context.get("on_slow_tool")
+                    if callable(on_slow_tool):
+                        try:
+                            on_slow_tool()
+                        except Exception:
+                            pass
                 
                 skill = self.skills.get(t_name)
                 tool_result_obj = None

@@ -242,14 +242,30 @@ async def startup_event():
     except Exception as e:
         startup_logger.error(f"Falha ao iniciar scheduler: {e}")
 
-    # Warm up TTS cache for fast routing responses
+    # Warm up TTS cache for fast routing responses & short confirmations / filler phrases
     from core.brain.routers import ROUTES
     from core.voice.tts.engine import get_tts_engine
     fixed_responses = [r.response for r in ROUTES if r.response]
-    if fixed_responses:
-        startup_logger.info("Aquecendo cache TTS para respostas rápidas...")
+    extra_cached_phrases = [
+        "Ok.",
+        "Ligando a TV.",
+        "Desligando a TV.",
+        "Aumentando o volume.",
+        "Diminuindo o volume.",
+        "Silenciando a TV.",
+        "Reativando o som.",
+        "Pausando.",
+        "Continuando.",
+        "Criando 1 timer.",
+        "Timer cancelado.",
+        "Deixa eu ver.",
+        "Um instante.",
+    ]
+    all_warm_phrases = list(dict.fromkeys(fixed_responses + extra_cached_phrases))
+    if all_warm_phrases:
+        startup_logger.info(f"Aquecendo cache TTS para {len(all_warm_phrases)} respostas rápidas...")
         tts_engine = get_tts_engine()
-        asyncio.create_task(tts_engine.warm_cache(fixed_responses))
+        asyncio.create_task(tts_engine.warm_cache(all_warm_phrases))
 @app.on_event("shutdown")
 def shutdown_event():
     scheduler.stop()

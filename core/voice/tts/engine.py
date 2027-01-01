@@ -106,9 +106,9 @@ class TTSEngine:
         clean_text = re.sub(r'[\U00010000-\U0010ffff]', '', text)
         clean_text = re.sub(r'[*#_~`]', '', clean_text)
         
-        # Gera via Edge-TTS
+        # Gera via Edge-TTS (mesmo rate='+15%' do pipeline streaming para manter timbre/velocidade)
         mp3_chunks = []
-        communicate = edge_tts.Communicate(clean_text, self.current_voice_name, rate='+10%')
+        communicate = edge_tts.Communicate(clean_text, self.current_voice_name, rate='+15%')
         async for chunk in communicate.stream():
             if chunk["type"] == "audio":
                 mp3_chunks.append(chunk["data"])

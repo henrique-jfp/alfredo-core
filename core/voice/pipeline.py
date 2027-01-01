@@ -3,7 +3,7 @@ import re
 import time as _time
 import logging
 import asyncio
-import edge_tts
+import random
 from typing import AsyncGenerator
 from sqlalchemy.orm import Session
 
@@ -66,6 +66,7 @@ async def _true_streaming_pipeline(
     tts_engine,
     interaction_id: int,
     t_pipeline_start: float,
+    slow_tool_event: asyncio.Event | None = None,
 ) -> AsyncGenerator[bytes, None]:
     """
     Pipeline de streaming real em 3 estágios sobrepostos:
@@ -81,9 +82,12 @@ async def _true_streaming_pipeline(
     audio_queue: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=30)
 
     first_audio_sent = False
+    first_sentence_event = asyncio.Event()
+    real_sentence_arrived = False
 
     # ── Stage 1: LLM tokens → frases completas ────────────────────────────────
     async def llm_to_sentences():
+        nonlocal real_sentence_arrived
         buffer = ""
         try:
             async for token in text_stream:
@@ -97,6 +101,8 @@ async def _true_streaming_pipeline(
                 for part in parts[:-1]:
                     part = part.strip()
                     if part and len(part) > 2:
+                        real_sentence_arrived = True
+                        first_sentence_event.set()
                         await sentence_queue.put(part)
 
                 buffer = parts[-1]  # Fragmento incompleto — aguarda mais tokens
@@ -106,8 +112,44 @@ async def _true_streaming_pipeline(
         finally:
             # Envia sobra do buffer
             if buffer.strip() and len(buffer.strip()) > 2:
+                real_sentence_arrived = True
+                first_sentence_event.set()
                 await sentence_queue.put(buffer.strip())
+            else:
+                first_sentence_event.set()
             await sentence_queue.put(None)  # Sentinel: fim do stream
+
+    # ── Filler Watcher: máscara de latência para pesquisas/LLM lentos ─────────
+    async def filler_watcher():
+        try:
+            waiters = [asyncio.create_task(first_sentence_event.wait())]
+            if slow_tool_event is not None:
+                waiters.append(asyncio.create_task(slow_tool_event.wait()))
+
+            done, pending = await asyncio.wait(
+                waiters,
+                timeout=1.8,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            for p in pending:
+                p.cancel()
+
+            if real_sentence_arrived:
+                return
+
+            phrases = ["Deixa eu ver.", "Um instante."]
+            random.shuffle(phrases)
+            for phrase in phrases:
+                cached_filler = await tts_engine.get_cached_audio(phrase)
+                if cached_filler:
+                    if not real_sentence_arrived:
+                        logger.info(f"⏳ [FILLER] Injetando frase cacheada de espera: '{phrase}'")
+                        await audio_queue.put(cached_filler)
+                    return
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:
+            logger.debug(f"Filler watcher ignorado: {e}")
 
     # ── Stage 2: frases → áudio (TTS) ─────────────────────────────────────────
     async def sentences_to_audio():
@@ -147,9 +189,10 @@ async def _true_streaming_pipeline(
         finally:
             await audio_queue.put(None)  # Sentinel: fim do áudio
 
-    # ── Inicializa os dois estágios em paralelo ────────────────────────────────
+    # ── Inicializa os estágios em paralelo ─────────────────────────────────────
     llm_task = asyncio.create_task(llm_to_sentences())
     tts_task = asyncio.create_task(sentences_to_audio())
+    filler_task = asyncio.create_task(filler_watcher())
 
     # ── Stage 3: yield dos chunks de áudio para o chamador ────────────────────
     try:
@@ -168,10 +211,10 @@ async def _true_streaming_pipeline(
 
     finally:
         # Cancela tasks se o cliente desconectar antes do fim
-        for task in (llm_task, tts_task):
+        for task in (llm_task, tts_task, filler_task):
             if not task.done():
                 task.cancel()
-        await asyncio.gather(llm_task, tts_task, return_exceptions=True)
+        await asyncio.gather(llm_task, tts_task, filler_task, return_exceptions=True)
 
 
 async def process_audio_pipeline(
@@ -323,11 +366,13 @@ async def process_audio_pipeline(
     logger.info("Enviando texto para o Router (Streaming)...")
     try:
         router = get_router()
+        slow_tool_event = asyncio.Event()
         context = {
             "device_id": device_id,
             "room_id": room_id,
             "db": db,
-            "ws_tasks": []
+            "ws_tasks": [],
+            "on_slow_tool": slow_tool_event.set,
         }
 
         text_stream = router.process_stream_async(transcribed_text, context)
@@ -423,6 +468,7 @@ async def process_audio_pipeline(
             tts_engine=tts_engine,
             interaction_id=interaction_id,
             t_pipeline_start=t_pipeline_start,
+            slow_tool_event=slow_tool_event,
         ):
             # ⚡ SKIP TTS tardio: se a resposta completa era "ok", não chegou áudio
             yield audio_chunk
