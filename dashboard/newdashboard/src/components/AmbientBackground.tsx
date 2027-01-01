@@ -16,6 +16,10 @@ export function AmbientBackground() {
   const animationRef = useRef<number>(0);
 
   useEffect(() => {
+    const isReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const isMobileViewport = window.innerWidth < 768;
+    if (isReducedMotion || isMobileViewport) return;
+
     const canvas = canvasRef.current;
     if (!canvas) return;
 
@@ -53,6 +57,10 @@ export function AmbientBackground() {
     let frame = 0;
 
     const animate = () => {
+      if (document.hidden) {
+        animationRef.current = 0;
+        return;
+      }
       frame++;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
@@ -111,11 +119,19 @@ export function AmbientBackground() {
       animationRef.current = requestAnimationFrame(animate);
     };
 
+    const handleVisibility = () => {
+      if (!document.hidden && animationRef.current === 0) {
+        animate();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
     animate();
 
     return () => {
       window.removeEventListener('resize', resize);
       window.removeEventListener('mousemove', handleMouse);
+      document.removeEventListener('visibilitychange', handleVisibility);
       cancelAnimationFrame(animationRef.current);
     };
   }, []);

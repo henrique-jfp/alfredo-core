@@ -1,6 +1,7 @@
 from fastapi import FastAPI, Depends, HTTPException, status, UploadFile, File, Header
 from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.gzip import GZipMiddleware
 from sqlalchemy.orm import Session
 from dotenv import load_dotenv
 import logging
@@ -197,6 +198,7 @@ app = FastAPI(
     redoc_url="/redoc" if _DEBUG_DOCS else None,
     openapi_url="/openapi.json" if _DEBUG_DOCS else None,
 )
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 from core.api.satellite import manager
 

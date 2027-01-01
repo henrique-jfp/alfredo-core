@@ -1,24 +1,25 @@
-import React, { useEffect, useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Sidebar, TabId } from './components/Sidebar';
 import { Topbar } from './components/Topbar';
 import { OverviewTab } from './components/tabs/OverviewTab';
-import { SatellitesTab } from './components/tabs/SatellitesTab';
-import { IntelligenceTab } from './components/tabs/IntelligenceTab';
-import { RoutinesTab } from './components/tabs/RoutinesTab';
-import { DreamsTab } from './components/tabs/DreamsTab';
-import { SettingsTab } from './components/tabs/SettingsTab';
-import { ResidentsTab } from './components/tabs/ResidentsTab';
-import { IntegrationsTab } from './components/tabs/IntegrationsTab';
-import { DevicesTab } from './components/tabs/DevicesTab';
-import { CalendarTab } from './components/tabs/CalendarTab';
-import { WeatherTab } from './components/tabs/WeatherTab';
-import { LibraryTab } from './components/tabs/LibraryTab';
-import { VirtualKeyboard } from './components/VirtualKeyboard';
 import { WebMic } from './components/WebMic';
 import { AmbientBackground } from './components/AmbientBackground';
 import { ToastProvider } from './components/Toast';
+import { SkeletonKpiGrid } from './components/ui/DashboardPrimitives';
 import { api } from './lib/api';
+
+const SatellitesTab = lazy(() => import('./components/tabs/SatellitesTab').then((m) => ({ default: m.SatellitesTab })));
+const IntelligenceTab = lazy(() => import('./components/tabs/IntelligenceTab').then((m) => ({ default: m.IntelligenceTab })));
+const RoutinesTab = lazy(() => import('./components/tabs/RoutinesTab').then((m) => ({ default: m.RoutinesTab })));
+const DreamsTab = lazy(() => import('./components/tabs/DreamsTab').then((m) => ({ default: m.DreamsTab })));
+const SettingsTab = lazy(() => import('./components/tabs/SettingsTab').then((m) => ({ default: m.SettingsTab })));
+const ResidentsTab = lazy(() => import('./components/tabs/ResidentsTab').then((m) => ({ default: m.ResidentsTab })));
+const IntegrationsTab = lazy(() => import('./components/tabs/IntegrationsTab').then((m) => ({ default: m.IntegrationsTab })));
+const DevicesTab = lazy(() => import('./components/tabs/DevicesTab').then((m) => ({ default: m.DevicesTab })));
+const CalendarTab = lazy(() => import('./components/tabs/CalendarTab').then((m) => ({ default: m.CalendarTab })));
+const WeatherTab = lazy(() => import('./components/tabs/WeatherTab').then((m) => ({ default: m.WeatherTab })));
+const LibraryTab = lazy(() => import('./components/tabs/LibraryTab').then((m) => ({ default: m.LibraryTab })));
+const VirtualKeyboard = lazy(() => import('./components/VirtualKeyboard').then((m) => ({ default: m.VirtualKeyboard })));
 
 function applyDashboardTheme(theme?: string | null) {
   const normalized = (theme || 'brass').toLowerCase();
@@ -30,19 +31,6 @@ function applyDashboardTheme(theme?: string | null) {
     // ignore storage errors
   }
 }
-
-const tabVariants = {
-  initial: { opacity: 0, y: 16, scale: 0.98 },
-  animate: { opacity: 1, y: 0, scale: 1 },
-  exit: { opacity: 0, y: -8, scale: 0.98 },
-};
-
-const tabTransition = {
-  type: 'spring' as const,
-  stiffness: 300,
-  damping: 30,
-  mass: 0.8,
-};
 
 export default function App() {
   const [activeTab, setActiveTab] = React.useState<TabId>('visao-geral');
@@ -122,7 +110,9 @@ export default function App() {
       <div className="grain-overlay" />
       <div className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[color:var(--bg-base)] text-[color:var(--text-primary)] selection:bg-[rgba(212,162,78,0.28)] md:flex-row">
         {isServerMode && (
-          <VirtualKeyboard onHeightChange={setKeyboardHeight} />
+          <Suspense fallback={null}>
+            <VirtualKeyboard onHeightChange={setKeyboardHeight} />
+          </Suspense>
         )}
         <WebMic />
         <Sidebar activeTab={activeTab} onTabChange={setActiveTab} />
@@ -138,18 +128,17 @@ export default function App() {
           
           <div className="relative min-h-0 flex-1 overflow-hidden">
             <div className="h-full overflow-x-hidden overflow-y-auto pb-28 md:pb-6">
-              <AnimatePresence mode="wait">
-                <motion.div
-                  key={activeTab}
-                  variants={tabVariants}
-                  initial="initial"
-                  animate="animate"
-                  exit="exit"
-                  transition={tabTransition}
-                >
+              <Suspense
+                fallback={
+                  <div className="space-y-4 py-2">
+                    <SkeletonKpiGrid count={4} />
+                  </div>
+                }
+              >
+                <div key={activeTab} className="fade-up">
                   {renderTab()}
-                </motion.div>
-              </AnimatePresence>
+                </div>
+              </Suspense>
             </div>
           </div>
         </main>

@@ -1,4 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
 @import "tailwindcss";
 
 @theme {
@@ -107,7 +106,7 @@ body {
 /* Glass panel utility for re-use */
 @layer utilities {
   .glass-panel {
-    @apply bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)] rounded-2xl backdrop-blur-2xl;
+    @apply bg-[color:var(--bg-surface)] border border-[color:var(--border-subtle)] rounded-2xl backdrop-blur-md md:backdrop-blur-2xl;
     box-shadow: var(--shadow-card);
   }
   .glass-panel-hover {
@@ -128,11 +127,11 @@ body {
     padding-right: env(safe-area-inset-right, 0px);
   }
   .alfredo-shell {
-    @apply rounded-2xl border border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] backdrop-blur-2xl;
+    @apply rounded-2xl border border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] backdrop-blur-md md:backdrop-blur-2xl;
     box-shadow: var(--shadow-card);
   }
   .alfredo-card {
-    @apply rounded-2xl border border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] backdrop-blur-2xl transition-all duration-200;
+    @apply rounded-2xl border border-[color:var(--border-subtle)] bg-[color:var(--bg-surface)] backdrop-blur-md md:backdrop-blur-2xl transition-all duration-200;
     box-shadow: var(--shadow-card);
   }
   .alfredo-card-hover {

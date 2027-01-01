@@ -76,6 +76,34 @@ function getGreeting(date: Date): string {
   return 'Boa noite';
 }
 
+const LiveClock = React.memo(function LiveClock() {
+  const [time, setTime] = useState(() => new Date());
+
+  useEffect(() => {
+    const id = setInterval(() => setTime(new Date()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  return (
+    <div className="min-w-0">
+      <div className="text-[10px] md:text-[11px] font-semibold uppercase tracking-[0.2em] text-brass-400/80 truncate">
+        {formatRio(time, { weekday: 'long', day: '2-digit', month: 'short' })}
+      </div>
+      <div className="mt-1 flex items-baseline gap-1.5">
+        <h1
+          className="text-4xl md:text-5xl font-semibold leading-none tracking-tight text-[color:var(--text-primary)]"
+          style={{ fontVariantNumeric: 'tabular-nums' }}
+        >
+          {formatRio(time, { hour: '2-digit', minute: '2-digit' })}
+        </h1>
+        <span className="font-mono text-base md:text-xl text-[color:var(--text-tertiary)] opacity-60">
+          {formatRio(time, { second: '2-digit' })}
+        </span>
+      </div>
+    </div>
+  );
+});
+
 const TimerPill = React.memo(function TimerPill({
   timer,
   onDelete,
@@ -150,9 +178,9 @@ export function OverviewTab() {
   const [timers, setTimers] = useState<TimerItem[]>([]);
   const [weather, setWeather] = useState<Weather | null>(null);
   const [quickRooms, setQuickRooms] = useState<QuickRoom[]>([]);
+  const [roomsLoading, setRoomsLoading] = useState(true);
   const [togglingRoom, setTogglingRoom] = useState<string | null>(null);
 
-  const [time, setTime] = useState(new Date());
   const [commandText, setCommandText] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [lastCommandLatencyMs, setLastCommandLatencyMs] = useState<number | null>(null);
@@ -187,7 +215,10 @@ export function OverviewTab() {
         }
       }
       setQuickRooms(mapped);
-    } catch {}
+    } catch {
+    } finally {
+      setRoomsLoading(false);
+    }
   }, []);
 
   const fetchData = useCallback(async () => {
@@ -211,14 +242,12 @@ export function OverviewTab() {
     const dataInterval = setInterval(() => {
       if (isVisible && document.visibilityState === 'visible') fetchData();
     }, 12000);
-    const clockInterval = setInterval(() => setTime(new Date()), 1000);
     const handleVisibility = () => {
       if (document.visibilityState === 'visible' && isVisible) fetchData();
     };
     document.addEventListener('visibilitychange', handleVisibility);
     return () => {
       clearInterval(dataInterval);
-      clearInterval(clockInterval);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [fetchData, isVisible]);
@@ -344,29 +373,14 @@ export function OverviewTab() {
       {/* 1. UNIFIED HERO HEADER */}
       <section className="alfredo-card p-4 md:p-6">
         <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="text-[10px] md:text-[11px] font-semibold uppercase tracking-[0.2em] text-brass-400/80 truncate">
-              {formatRio(time, { weekday: 'long', day: '2-digit', month: 'short' })}
-            </div>
-            <div className="mt-1 flex items-baseline gap-1.5">
-              <h1
-                className="text-4xl md:text-5xl font-semibold leading-none tracking-tight text-[color:var(--text-primary)]"
-                style={{ fontVariantNumeric: 'tabular-nums' }}
-              >
-                {formatRio(time, { hour: '2-digit', minute: '2-digit' })}
-              </h1>
-              <span className="font-mono text-base md:text-xl text-[color:var(--text-tertiary)] opacity-60">
-                {formatRio(time, { second: '2-digit' })}
-              </span>
-            </div>
-          </div>
+          <LiveClock />
 
-          {weather && (
+          {weather ? (
             <div className="flex items-center gap-2.5 md:gap-3.5 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-3 py-2 md:px-4 md:py-2.5 shrink-0">
               <WeatherIconByCode code={weatherCode} size="sm" />
               <div className="text-right">
                 <div className="text-[10px] font-medium uppercase tracking-[0.16em] text-[color:var(--text-tertiary)] hidden sm:block">
-                  {getGreeting(time)}
+                  {getGreeting(new Date())}
                 </div>
                 <div className="flex items-baseline justify-end gap-1.5">
                   <span className="text-xl md:text-2xl font-semibold text-[color:var(--text-primary)] leading-none">
@@ -384,6 +398,8 @@ export function OverviewTab() {
                 )}
               </div>
             </div>
+          ) : (
+            <div className="h-[58px] w-[132px] md:w-[164px] rounded-2xl border border-white/[0.05] bg-white/[0.02] animate-pulse shrink-0" />
           )}
         </div>
 
@@ -423,13 +439,20 @@ export function OverviewTab() {
       </section>
 
       {/* 2. QUICK ROOM LIGHTS */}
-      {quickRooms.length > 0 && (
+      {(roomsLoading || quickRooms.length > 0) && (
         <section>
           <div className="mb-2 flex items-center justify-between px-0.5">
             <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[color:var(--text-tertiary)]">
               Acesso Rápido • Luzes
             </span>
           </div>
+          {roomsLoading && quickRooms.length === 0 ? (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="h-[66px] rounded-2xl border border-white/[0.05] bg-white/[0.02] animate-pulse" />
+              ))}
+            </div>
+          ) : (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             {quickRooms.map((room) => {
               const isBusy = togglingRoom === room.id;
@@ -470,6 +493,7 @@ export function OverviewTab() {
               );
             })}
           </div>
+          )}
         </section>
       )}
 
