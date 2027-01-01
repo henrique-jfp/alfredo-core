@@ -94,18 +94,18 @@ const LiveClock = React.memo(function LiveClock() {
 
   return (
     <div className="min-w-0">
-      <div className="text-[10.5px] md:text-xs font-semibold uppercase tracking-[0.16em] text-brass-400/80">
+      <div className="text-[10.5px] md:text-xs font-semibold uppercase tracking-[0.15em] text-brass-400/85 truncate">
         <span className="sm:hidden">{formatRio(time, { weekday: 'short', day: '2-digit', month: 'short' })}</span>
         <span className="hidden sm:inline">{formatRio(time, { weekday: 'long', day: '2-digit', month: 'short' })}</span>
       </div>
-      <div className="mt-1 flex items-baseline gap-1.5">
+      <div className="mt-1 flex items-baseline gap-1.5 whitespace-nowrap">
         <h1
-          className="text-[44px] sm:text-5xl md:text-6xl font-semibold leading-none tracking-tight text-[color:var(--text-primary)]"
+          className="text-[clamp(2.85rem,12.5vw,4.25rem)] font-semibold leading-[0.95] tracking-[-0.03em] text-[color:var(--text-primary)]"
           style={{ fontVariantNumeric: 'tabular-nums' }}
         >
           {formatRio(time, { hour: '2-digit', minute: '2-digit' })}
         </h1>
-        <span className="font-mono text-lg sm:text-xl md:text-2xl text-[color:var(--text-tertiary)] opacity-60">
+        <span className="font-mono text-sm sm:text-lg md:text-2xl text-[color:var(--text-tertiary)] opacity-60 shrink-0">
           {formatRio(time, { second: '2-digit' })}
         </span>
       </div>
@@ -385,18 +385,18 @@ export function OverviewTab() {
     <div ref={ref} className="space-y-4 md:space-y-5 pb-32 md:pb-10">
       {/* 1. UNIFIED HERO HEADER */}
       <section className="alfredo-card p-4 md:p-6">
-        <div className="flex items-stretch justify-between gap-3 pr-8 md:pr-0">
-          {/* Esquerda: Card do Tempo em cima + Horário maior embaixo */}
-          <div className="flex flex-col justify-between gap-3 min-w-0 flex-1 py-0.5">
+        <div className="grid grid-cols-[minmax(0,52fr)_minmax(0,48fr)] items-stretch gap-3 md:gap-6">
+          {/* Coluna esquerda (52%): Clima no topo + Relógio expressivo embaixo */}
+          <div className="flex flex-col justify-between gap-4 min-w-0">
             {weather ? (
-              <div className="flex items-center gap-2.5 md:gap-3.5 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-3 py-2 md:px-4 md:py-2.5 w-fit max-w-full">
+              <div className="flex items-center gap-2.5 md:gap-3 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-3 py-2 md:px-3.5 md:py-2.5 w-fit max-w-full">
                 <WeatherIconByCode code={weatherCode} size="sm" />
                 <div className="min-w-0">
                   <div className="text-[10px] font-medium uppercase tracking-[0.16em] text-[color:var(--text-tertiary)] hidden sm:block">
                     {getGreeting(new Date())}
                   </div>
                   <div className="flex items-baseline gap-1.5">
-                    <span className="text-xl md:text-2xl font-semibold text-[color:var(--text-primary)] leading-none">
+                    <span className="text-lg sm:text-xl md:text-2xl font-semibold text-[color:var(--text-primary)] leading-none tabular-nums">
                       {Math.round(parseFloat(String(weather.temperature)))}°
                     </span>
                     <span className="text-[11px] text-[color:var(--text-secondary)] truncate">
@@ -412,15 +412,15 @@ export function OverviewTab() {
                 </div>
               </div>
             ) : (
-              <div className="h-[58px] w-[150px] md:w-[172px] rounded-2xl border border-white/[0.05] bg-white/[0.02] animate-pulse" />
+              <div className="h-[54px] w-[144px] md:w-[172px] rounded-2xl border border-white/[0.05] bg-white/[0.02] animate-pulse" />
             )}
 
             <LiveClock />
           </div>
 
-          {/* Direita: Holograma do Alfredo lado a lado */}
-          <div className="flex items-center justify-center rounded-2xl border border-white/[0.06] bg-black/30 px-2.5 py-2 md:px-4 md:py-2.5 shrink-0">
-            <AlfredoHologram state={alfredoState} audioLevel={audioLevel} size="md" variant="full" />
+          {/* Coluna direita (48%): Holograma do Alfredo protagonista */}
+          <div className="flex items-center justify-center rounded-2xl border border-white/[0.06] bg-black/30 px-2 py-2.5 md:px-4 md:py-3 min-h-[172px] md:min-h-[224px] min-w-0">
+            <AlfredoHologram state={alfredoState} audioLevel={audioLevel} size="md" variant="full" className="w-full" />
           </div>
         </div>
 
