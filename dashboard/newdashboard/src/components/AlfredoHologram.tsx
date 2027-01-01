@@ -76,7 +76,7 @@ const STATE_META: Record<
 
 const SIZE_CLASSES = {
   sm: 'h-32 w-24',
-  md: 'h-44 w-32 sm:h-48 sm:w-36',
+  md: 'h-36 w-28 md:h-48 md:w-36',
   lg: 'h-56 w-44',
 };
 
