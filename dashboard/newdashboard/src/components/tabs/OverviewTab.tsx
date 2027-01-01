@@ -94,18 +94,18 @@ const LiveClock = React.memo(function LiveClock() {
 
   return (
     <div className="min-w-0">
-      <div className="text-[10px] md:text-[11px] font-semibold uppercase tracking-[0.16em] text-brass-400/80">
+      <div className="text-[10.5px] md:text-xs font-semibold uppercase tracking-[0.16em] text-brass-400/80">
         <span className="sm:hidden">{formatRio(time, { weekday: 'short', day: '2-digit', month: 'short' })}</span>
         <span className="hidden sm:inline">{formatRio(time, { weekday: 'long', day: '2-digit', month: 'short' })}</span>
       </div>
       <div className="mt-1 flex items-baseline gap-1.5">
         <h1
-          className="text-4xl md:text-5xl font-semibold leading-none tracking-tight text-[color:var(--text-primary)]"
+          className="text-[44px] sm:text-5xl md:text-6xl font-semibold leading-none tracking-tight text-[color:var(--text-primary)]"
           style={{ fontVariantNumeric: 'tabular-nums' }}
         >
           {formatRio(time, { hour: '2-digit', minute: '2-digit' })}
         </h1>
-        <span className="font-mono text-base md:text-xl text-[color:var(--text-tertiary)] opacity-60">
+        <span className="font-mono text-lg sm:text-xl md:text-2xl text-[color:var(--text-tertiary)] opacity-60">
           {formatRio(time, { second: '2-digit' })}
         </span>
       </div>
@@ -385,11 +385,9 @@ export function OverviewTab() {
     <div ref={ref} className="space-y-4 md:space-y-5 pb-32 md:pb-10">
       {/* 1. UNIFIED HERO HEADER */}
       <section className="alfredo-card p-4 md:p-6">
-        <div className="flex items-center justify-between gap-3 pr-8 md:pr-0">
-          {/* Esquerda: Relógio em cima + Card do Tempo embaixo */}
-          <div className="flex flex-col gap-3 min-w-0 flex-1">
-            <LiveClock />
-
+        <div className="flex items-stretch justify-between gap-3 pr-8 md:pr-0">
+          {/* Esquerda: Card do Tempo em cima + Horário maior embaixo */}
+          <div className="flex flex-col justify-between gap-3 min-w-0 flex-1 py-0.5">
             {weather ? (
               <div className="flex items-center gap-2.5 md:gap-3.5 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-3 py-2 md:px-4 md:py-2.5 w-fit max-w-full">
                 <WeatherIconByCode code={weatherCode} size="sm" />
@@ -416,6 +414,8 @@ export function OverviewTab() {
             ) : (
               <div className="h-[58px] w-[150px] md:w-[172px] rounded-2xl border border-white/[0.05] bg-white/[0.02] animate-pulse" />
             )}
+
+            <LiveClock />
           </div>
 
           {/* Direita: Holograma do Alfredo lado a lado */}
