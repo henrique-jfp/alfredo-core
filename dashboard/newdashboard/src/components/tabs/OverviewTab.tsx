@@ -100,12 +100,12 @@ const LiveClock = React.memo(function LiveClock() {
       </div>
       <div className="mt-1 flex items-baseline gap-1.5 whitespace-nowrap">
         <h1
-          className="text-[clamp(2.85rem,12.5vw,3.35rem)] md:text-5xl font-semibold leading-[0.95] tracking-[-0.03em] text-[color:var(--text-primary)]"
+          className="text-[clamp(2.85rem,12.5vw,3.35rem)] md:text-6xl font-semibold leading-[0.95] tracking-[-0.03em] text-[color:var(--text-primary)]"
           style={{ fontVariantNumeric: 'tabular-nums' }}
         >
           {formatRio(time, { hour: '2-digit', minute: '2-digit' })}
         </h1>
-        <span className="font-mono text-sm sm:text-base md:text-xl text-[color:var(--text-tertiary)] opacity-60 shrink-0">
+        <span className="font-mono text-sm sm:text-base md:text-2xl text-[color:var(--text-tertiary)] opacity-60 shrink-0">
           {formatRio(time, { second: '2-digit' })}
         </span>
       </div>
@@ -420,19 +420,17 @@ export function OverviewTab() {
           </div>
         </div>
 
-        {/* Desktop (>= md): Layout horizontal clássico e equilibrado */}
+        {/* Desktop (>= md): Card do Clima -> Relógio maior -> Holograma */}
         <div className="hidden md:flex items-center justify-between gap-6">
-          <LiveClock />
-
-          <div className="flex items-center gap-5 shrink-0">
+          <div className="flex items-center gap-6 min-w-0">
             {weather ? (
-              <div className="flex items-center gap-3.5 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-4 py-2.5 shrink-0">
+              <div className="flex items-center gap-3.5 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-4 py-3 shrink-0">
                 <WeatherIconByCode code={weatherCode} size="sm" />
-                <div className="text-right">
+                <div>
                   <div className="text-[10px] font-medium uppercase tracking-[0.16em] text-[color:var(--text-tertiary)]">
                     {getGreeting(new Date())}
                   </div>
-                  <div className="flex items-baseline justify-end gap-1.5">
+                  <div className="flex items-baseline gap-1.5">
                     <span className="text-2xl font-semibold text-[color:var(--text-primary)] leading-none tabular-nums">
                       {Math.round(parseFloat(String(weather.temperature)))}°
                     </span>
@@ -441,7 +439,7 @@ export function OverviewTab() {
                     </span>
                   </div>
                   {(weather.max_temp || weather.min_temp) && (
-                    <div className="mt-0.5 flex items-center justify-end gap-1.5 text-[10px] font-mono text-[color:var(--text-tertiary)]">
+                    <div className="mt-0.5 flex items-center gap-1.5 text-[10px] font-mono text-[color:var(--text-tertiary)]">
                       <span className="text-rose-300/80">↑{Math.round(parseFloat(String(weather.max_temp || weather.temperature)))}°</span>
                       <span className="text-sky-300/80">↓{Math.round(parseFloat(String(weather.min_temp || weather.temperature)))}°</span>
                     </div>
@@ -449,11 +447,13 @@ export function OverviewTab() {
                 </div>
               </div>
             ) : (
-              <div className="h-[62px] w-[172px] rounded-2xl border border-white/[0.05] bg-white/[0.02] animate-pulse shrink-0" />
+              <div className="h-[68px] w-[172px] rounded-2xl border border-white/[0.05] bg-white/[0.02] animate-pulse shrink-0" />
             )}
 
-            <AlfredoHologram state={alfredoState} audioLevel={audioLevel} size="md" variant="full" />
+            <LiveClock />
           </div>
+
+          <AlfredoHologram state={alfredoState} audioLevel={audioLevel} size="md" variant="full" className="shrink-0" />
         </div>
 
         <form onSubmit={handleCommandSubmit} className="mt-4">

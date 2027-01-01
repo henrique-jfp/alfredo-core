@@ -7,10 +7,54 @@ export function emitAlfredoState(state: AlfredoState) {
   }
 }
 
+// Singleton WebSocket listener para sincronizar o estado do satélite da sala em todos os painéis
+let sharedWsInitialized = false;
+function ensureDashboardStateSocket() {
+  if (sharedWsInitialized || typeof window === 'undefined') return;
+  sharedWsInitialized = true;
+
+  let ws: WebSocket | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const connect = () => {
+    try {
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${protocol}//${window.location.host}/api/ws/dashboard`);
+      ws.onmessage = (event) => {
+        if (typeof event.data !== 'string') return;
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg?.type === 'alfredo_state' && msg.state) {
+            emitAlfredoState(msg.state as AlfredoState);
+          }
+        } catch {
+          // ignore malformed messages
+        }
+      };
+      ws.onclose = () => {
+        ws = null;
+        if (!reconnectTimer) {
+          reconnectTimer = setTimeout(() => {
+            reconnectTimer = null;
+            connect();
+          }, 5000);
+        }
+      };
+      ws.onerror = () => {
+        ws?.close();
+      };
+    } catch {
+      // ignore connection errors
+    }
+  };
+
+  connect();
+}
+
 /**
  * Central hook for Alfredo's state machine.
  * Tracks the assistant's current state (idle/listening/thinking/speaking/executing/error)
- * and voice audio level (0..1) from WebMic/UI commands.
+ * from WebMic, UI commands and the room satellite WebSocket.
  */
 export function useAlfredoState() {
   const [state, setState] = useState<AlfredoState>('idle');
@@ -25,19 +69,23 @@ export function useAlfredoState() {
     setLastEvent({ type: `state:${newState}`, timestamp: Date.now() });
   }, []);
 
+  useEffect(() => {
+    ensureDashboardStateSocket();
+  }, []);
+
   // Auto-reset from transient states to idle after timeout
   useEffect(() => {
     if (state === 'thinking') {
       const timer = setTimeout(() => {
         setState((prev) => (prev === 'thinking' ? 'idle' : prev));
-      }, 8000);
+      }, 10000);
       return () => clearTimeout(timer);
     }
     if (state === 'speaking') {
       const timer = setTimeout(() => {
         setState('idle');
         setAudioLevel(0);
-      }, 15000);
+      }, 20000);
       return () => clearTimeout(timer);
     }
     if (state === 'executing') {

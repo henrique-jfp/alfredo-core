@@ -55,11 +55,22 @@ class ConnectionManager:
             self.dashboard_clients.remove(websocket)
 
     async def broadcast_to_dashboards(self, data: bytes):
-        for client in self.dashboard_clients:
+        for client in list(self.dashboard_clients):
             try:
                 await client.send_bytes(data)
-            except:
+            except Exception:
                 pass
+
+    async def broadcast_state(self, state: str, source: str = "satellite"):
+        if not self.dashboard_clients:
+            return
+        import json
+        msg = json.dumps({"type": "alfredo_state", "state": state, "source": source})
+        for client in list(self.dashboard_clients):
+            try:
+                await client.send_text(msg)
+            except Exception:
+                self.disconnect_dashboard(client)
 
     async def send_command_to_satellite(self, device_id: str, command: str, payload: dict = None):
         if device_id in self.active_satellites:
@@ -118,6 +129,8 @@ async def websocket_satellite_endpoint(websocket: WebSocket, device_id: str, tar
             room_id = device.room_id if device else "ROOM_LIVING"
             
             satellite_logger.info(f"Processando áudio captado ({len(phrase_bytes)} bytes) do {device_id}")
+            if device_id != "dashboard-virtual-mic":
+                await manager.broadcast_state("thinking", device_id)
             
             if device_id == "dashboard-virtual-mic":
                 # Para o dashboard, não faz streaming de chunks, mas sim gera 1 único arquivo WAV com todo o texto
@@ -169,10 +182,18 @@ async def websocket_satellite_endpoint(websocket: WebSocket, device_id: str, tar
                     except Exception as e:
                         satellite_logger.warning("Erro ao mixar ambiente: %s", e)
                     for chunk in tts_buffer:
+                        if chunk:
+                            await manager.broadcast_state("speaking", device_id)
+                            break
+                    for chunk in tts_buffer:
                         await websocket.send_bytes(chunk)
                 else:
+                    sent_speaking = False
                     async for tts_chunk in process_audio_pipeline(phrase_bytes, device_id, room_id, db, is_webm=False, vosk_text=vosk_text):
                         if tts_chunk:
+                            if not sent_speaking:
+                                sent_speaking = True
+                                await manager.broadcast_state("speaking", device_id)
                             total_bytes += len(tts_chunk)
                             await websocket.send_bytes(tts_chunk)
 
@@ -202,8 +223,12 @@ async def websocket_satellite_endpoint(websocket: WebSocket, device_id: str, tar
                     await websocket.send_text(json.dumps({"type": "tts_end"}))
             except Exception as send_err:
                 satellite_logger.debug(f"WebSocket já fechado antes do tts_end ({device_id}): {send_err}")
+            if device_id != "dashboard-virtual-mic":
+                await manager.broadcast_state("idle", device_id)
         except Exception as e:
             satellite_logger.error(f"Erro ao processar frase do {device_id}: {e}")
+            if device_id != "dashboard-virtual-mic":
+                await manager.broadcast_state("error", device_id)
         finally:
             db.close()
 
