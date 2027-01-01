@@ -223,15 +223,15 @@ class AgentRouter:
                     },
                     {
                         "name": "manage_recipe",
-                        "description": "Ensina receitas passo a passo ou sugere harmonização de vinhos e comidas.",
+                        "description": "Ensina receitas estruturadas (ingredientes + etapas), acompanha passo a passo, tira dúvidas e sugere harmonização de vinhos.",
                         "parameters": {
                             "type": "object",
                             "properties": {
-                                "action": {"type": "string", "description": "'recipe' para iniciar, 'next_step' após cada passo, 'pairing' para harmonização, 'finish' para encerrar"},
+                                "action": {"type": "string", "description": "'recipe' para iniciar nova receita, 'next_step' para avançar, 'prev_step' para voltar, 'repeat_step' para repetir o passo atual, 'ingredients' para listar ingredientes, 'pairing' para harmonização, 'finish' para encerrar"},
                                 "query": {"type": "string", "description": "O nome do prato ou do vinho. Ex: 'risoto de funghi' ou 'vinho tinto'"},
-                                "step": {"type": "number", "description": "Número do próximo passo (usar com action='next_step')"}
+                                "step": {"type": "number", "description": "Número do passo (opcional)"}
                             },
-                            "required": ["action", "query"]
+                            "required": ["action"]
                         }
                     },
                     {
@@ -695,6 +695,109 @@ class AgentRouter:
         text_lower = stripped.lower()
         return any(kw in text_lower for kw in self._TEXT_EDIT_KEYWORDS)
 
+    _SESSION_SAFE_FAST_TOOLS = {"manage_smart_device", "manage_tv", "manage_timer", "find_phone"}
+
+    @staticmethod
+    def _get_active_session(db, room_id: Optional[str]):
+        """Retorna a SessionState ativa do cômodo, ignorando leitura pausada ou sessões expiradas."""
+        if not db or not room_id:
+            return None
+        from datetime import datetime, timedelta, timezone
+        from core.brain.memory import models
+
+        session = db.query(models.SessionState).filter(models.SessionState.room_id == room_id).first()
+        if not session:
+            return None
+        is_paused_book = (
+            session.skill_name == "manage_book_reading"
+            and '"paused"' in (session.state_data or "")
+        )
+        if is_paused_book:
+            return None
+        updated = session.updated_at
+        if updated and updated.tzinfo is None:
+            updated = updated.replace(tzinfo=timezone.utc)
+        ttl_minutes = 30 if session.skill_name == "manage_recipe" else 15
+        if updated and (datetime.now(timezone.utc) - updated) > timedelta(minutes=ttl_minutes):
+            return None
+        return session
+
+    @staticmethod
+    def _persist_session_state(db, room_id: Optional[str], skill_name: str, session_data: Dict[str, Any]) -> None:
+        """Salva, atualiza ou encerra a SessionState do cômodo."""
+        if not db or not room_id or session_data is None:
+            return
+        from datetime import datetime, timezone
+        from core.brain.memory import models
+
+        existing = db.query(models.SessionState).filter(models.SessionState.room_id == room_id).first()
+        if session_data.get("end"):
+            if existing:
+                db.delete(existing)
+                db.commit()
+            return
+        payload = json.dumps(session_data.get("params", {}), ensure_ascii=False)
+        if existing:
+            existing.skill_name = skill_name
+            existing.state_data = payload
+            existing.updated_at = datetime.now(timezone.utc)
+        else:
+            db.add(models.SessionState(room_id=room_id, skill_name=skill_name, state_data=payload))
+        db.commit()
+
+    @staticmethod
+    def _format_session_context(session) -> str:
+        """Formata o contexto de sessão ativa para o prompt do Gemini."""
+        if not session:
+            return ""
+        try:
+            state_dict = json.loads(session.state_data) if session.state_data else {}
+        except (json.JSONDecodeError, TypeError):
+            state_dict = {}
+        skill = session.skill_name
+        if skill == "manage_recipe" and state_dict.get("steps"):
+            title = state_dict.get("title") or state_dict.get("query") or "Receita"
+            ingredients = state_dict.get("ingredients") or []
+            steps = state_dict.get("steps") or []
+            step_num = state_dict.get("step", 1)
+            steps_txt = " | ".join(f"{i}. {s}" for i, s in enumerate(steps, 1))
+            return (
+                f"\nContexto de receita ativa [{title}] (usuário está no passo {step_num} de {len(steps)}).\n"
+                f"Ingredientes: {', '.join(ingredients)}.\n"
+                f"Passos: {steps_txt}.\n"
+                "Responda dúvidas diretamente usando esta receita, sem reiniciar do passo 1. "
+                "Se o usuário pedir para avançar/voltar/repetir ou encerrar a receita, chame manage_recipe."
+            )
+        params_str = "; ".join(f"{k}: {v}" for k, v in state_dict.items() if k != "end")
+        return (
+            f"\nContexto de sessão ativa: você estava em [{skill}] com os parâmetros ({params_str}). "
+            f"Continue naturalmente de onde parou. Se o usuário quiser encerrar, finalize a sessão."
+        )
+
+    def _resolve_semantic_match(self, text: str, context: Dict[str, Any] = None):
+        """Aplica FastSemanticRouter respeitando sessões ativas e ferramentas seguras."""
+        if context and context.get("_skip_semantic_router", False):
+            return None
+        if self._is_long_or_text_edit(text):
+            return None
+        match = self.semantic_router.match(text)
+        if not match:
+            return None
+        tool_name = match[0]
+        db = context.get("db") if context else None
+        room_id = context.get("room_id") if context else None
+        active_session = self._get_active_session(db, room_id)
+
+        # Navegação rápida de receita só ativa durante sessão de receita
+        if tool_name == "manage_recipe":
+            if not active_session or active_session.skill_name != "manage_recipe":
+                return None
+            return match
+
+        if active_session and tool_name not in self._SESSION_SAFE_FAST_TOOLS:
+            return None
+        return match
+
     def _should_skip_semantic_router(self, text: str, context: Dict[str, Any] = None) -> bool:
         """Evita que o SemanticRouter intercepte chamadas internas, sessões ativas ou textos longos/edição."""
         if context and context.get("_skip_semantic_router", False):
@@ -702,12 +805,8 @@ class AgentRouter:
         if self._is_long_or_text_edit(text):
             return True
         if context:
-            db = context.get("db")
-            room_id = context.get("room_id")
-            if db and room_id:
-                from core.brain.memory import models
-                if db.query(models.SessionState).filter(models.SessionState.room_id == room_id).first():
-                    return True
+            if self._get_active_session(context.get("db"), context.get("room_id")):
+                return True
         return False
 
     def _is_simple_query(self, text: str, context: Dict[str, Any] = None) -> bool:
@@ -719,13 +818,8 @@ class AgentRouter:
 
         # Se houver uma sessão ativa, não é simple query (precisamos do Gemini para continuar a ferramenta)
         if context:
-            db = context.get("db")
-            room_id = context.get("room_id")
-            if db and room_id:
-                from core.brain.memory import models
-                session = db.query(models.SessionState).filter(models.SessionState.room_id == room_id).first()
-                if session:
-                    return False
+            if self._get_active_session(context.get("db"), context.get("room_id")):
+                return False
         
         """Detecta queries que NÃO precisam de ferramentas (tools) e podem ir
         direto para o Groq fast path (~300ms vs ~2-3s do Gemini).
@@ -1080,8 +1174,7 @@ class AgentRouter:
         # Semantic Router Intercept — executa tools determinísticas sem Gemini
         # Pula o SemanticRouter para chamadas internas (ex: scheduler, rotinas),
         # sessões ativas (Quiz/Receita) ou textos longos/pedidos de correção de texto.
-        skip_semantic = self._should_skip_semantic_router(text, context)
-        match = None if skip_semantic else self.semantic_router.match(text)
+        match = self._resolve_semantic_match(text, context)
         if match:
             tool_name, tool_args, direct_response = match
             skill = self.skills.get(tool_name)
@@ -1091,6 +1184,10 @@ class AgentRouter:
                     result = skill.execute_tool(tool_args, context)
                 else:
                     result = skill.execute(text, context)
+                if isinstance(result, dict) and result.get("session") is not None:
+                    self._persist_session_state(
+                        context.get("db"), context.get("room_id"), tool_name, result["session"]
+                    )
                 if isinstance(result, str):
                     return result
                 elif isinstance(result, dict) and result.get("direct_response"):
@@ -1175,20 +1272,8 @@ class AgentRouter:
                 long_term_memory = ""
 
             # 3. Fetch active session state
-            session = db.query(models.SessionState).filter(models.SessionState.room_id == room_id).first()
-            if session:
-                try:
-                    state_dict = json.loads(session.state_data) if session.state_data else {}
-                except (json.JSONDecodeError, TypeError):
-                    state_dict = {}
-                skill = session.skill_name
-                params_str = "; ".join(f"{k}: {v}" for k, v in state_dict.items() if k != "end")
-                session_context = (
-                    f"\nContexto de sessão ativa: você estava em [{skill}] com os parâmetros ({params_str}). "
-                    f"Continue naturalmente de onde parou. Se o usuário quiser encerrar, finalize a sessão."
-                )
-            else:
-                session_context = ""
+            session = self._get_active_session(db, room_id)
+            session_context = self._format_session_context(session)
         else:
             long_term_memory = ""
             session_context = ""
@@ -1542,27 +1627,7 @@ class AgentRouter:
         db = context.get("db")
         room_id = context.get("room_id")
         
-        session_active = False
-        if db and room_id:
-            from datetime import datetime, timedelta, timezone
-            from core.brain.memory import models
-            session = db.query(models.SessionState).filter(models.SessionState.room_id == room_id).first()
-            if session:
-                is_paused_book = (
-                    session.skill_name == "manage_book_reading"
-                    and '"paused"' in (session.state_data or "")
-                )
-                updated = session.updated_at
-                if updated and updated.tzinfo is None:
-                    updated = updated.replace(tzinfo=timezone.utc)
-                is_expired = bool(updated and (datetime.now(timezone.utc) - updated) > timedelta(minutes=15))
-                if not is_paused_book and not is_expired:
-                    session_active = True
-                
-        _SESSION_SAFE_FAST_TOOLS = {"manage_smart_device", "manage_tv", "manage_timer", "find_phone"}
-        match = self.semantic_router.match(text)
-        if match and session_active and match[0] not in _SESSION_SAFE_FAST_TOOLS:
-            match = None
+        match = self._resolve_semantic_match(text, context)
         if match:
             if True:
                 tool_name, tool_args, direct_response = match
@@ -1612,6 +1677,8 @@ class AgentRouter:
                         else:
                             result = await asyncio.to_thread(skill.execute, text, context)
                             
+                        if isinstance(result, dict) and result.get("session") is not None:
+                            self._persist_session_state(db, room_id, tool_name, result["session"])
                         if isinstance(result, str):
                             for sentence in self._extract_sentences(result):
                                 yield sentence + " "
@@ -1669,28 +1736,9 @@ class AgentRouter:
             if memory_facts:
                 long_term_memory = "\nFatos permanentes conhecidos sobre o usuário:\n" + "\n".join([f"- {m.fact}" for m in memory_facts])
 
-            # Fetch active session state (ignora leitura pausada ou sessões expiradas > 15 min)
-            session = db.query(models.SessionState).filter(models.SessionState.room_id == room_id).first()
-            if session:
-                is_paused_book = (
-                    session.skill_name == "manage_book_reading"
-                    and '"paused"' in (session.state_data or "")
-                )
-                updated = session.updated_at
-                if updated and updated.tzinfo is None:
-                    updated = updated.replace(tzinfo=timezone.utc)
-                is_expired = bool(updated and (datetime.now(timezone.utc) - updated) > timedelta(minutes=15))
-                if not is_paused_book and not is_expired:
-                    try:
-                        state_dict = json.loads(session.state_data) if session.state_data else {}
-                    except (json.JSONDecodeError, TypeError):
-                        state_dict = {}
-                    skill = session.skill_name
-                    params_str = "; ".join(f"{k}: {v}" for k, v in state_dict.items() if k != "end")
-                    session_context = (
-                        f"\nContexto de sessão ativa: você estava em [{skill}] com os parâmetros ({params_str}). "
-                        f"Continue naturalmente de onde parou. Se o usuário quiser encerrar, finalize a sessão."
-                    )
+            # Fetch active session state (ignora leitura pausada ou sessões expiradas)
+            session = self._get_active_session(db, room_id)
+            session_context = self._format_session_context(session)
 
         # ── System Prompt compacto (streaming) ──────────────────────────────────
         system_prompt = (

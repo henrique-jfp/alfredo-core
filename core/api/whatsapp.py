@@ -324,6 +324,8 @@ async def _process_webhook_command(
             "sender_phone": resident.phone,
             "ws_tasks": [],
             "source": "whatsapp",
+            "wants_audio": wants_audio,
+            "extra_wa_messages": [],
         }
 
         response_text = await asyncio.to_thread(agent.process, text, context)
@@ -357,6 +359,11 @@ async def _process_webhook_command(
         _retarget_ws_tasks_for_room(context, db, default_room)
         from core.api.dashboard import _dispatch_ws_tasks
         await _dispatch_ws_tasks(context)
+
+        # Envia mensagens extras (ex: ingredientes separados dos passos na RecipeSkill)
+        for extra_msg in context.get("extra_wa_messages") or []:
+            if extra_msg and str(extra_msg).strip():
+                wa.send_text(resident.phone, str(extra_msg).strip())
 
         # Se o morador mandou áudio e a resposta não for só "Ok.", responde em áudio (com fallback texto)
         sent_audio = False
