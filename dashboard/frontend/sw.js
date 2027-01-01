@@ -1,4 +1,4 @@
-const CACHE_NAME = 'alfredo-os-v1';
+const CACHE_NAME = 'alfredo-os-v2';
 const STATIC_ASSETS = [
   '/manifest.webmanifest',
   '/icons/icon-192.png',
@@ -38,10 +38,11 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Navegação HTML: sempre network-first (evita prender em bundle antigo)
+  // Navegação HTML: sempre network-first sem cache HTTP (evita prender em bundle antigo deletado)
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request).catch(() => caches.match('/index.html'))
+      fetch(new Request(request.url, { cache: 'no-store', credentials: 'same-origin' }))
+        .catch(() => caches.match('/index.html'))
     );
     return;
   }
