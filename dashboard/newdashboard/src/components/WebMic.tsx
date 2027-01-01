@@ -294,8 +294,8 @@ export function WebMic() {
         </div>
       )}
 
-      {/* Output Target Selector — canto superior direito no mobile, ao lado do mic no desktop */}
-      <div className="fixed top-3.5 right-4 z-[60] md:top-auto md:bottom-8 md:right-[5.5rem]">
+      {/* Output Target Selector — abaixo da safe-area no topo direito no mobile, ao lado do mic no desktop */}
+      <div className="webmic-target-pos fixed z-[60]">
         <div className="relative">
           <button 
             onClick={() => setShowDropdown(!showDropdown)}
@@ -345,8 +345,8 @@ export function WebMic() {
         </div>
       </div>
 
-      {/* Main Mic Button - Centralizado no Mobile (um pouco acima da bottom bar), Direita no Desktop */}
-      <div className="fixed bottom-[18px] left-1/2 z-[70] -translate-x-1/2 md:bottom-7 md:right-7 md:left-auto md:translate-x-0 flex items-center gap-3">
+      {/* Main Mic Button - Centralizado no Mobile (acima da bottom bar + safe-area), Direita no Desktop */}
+      <div className="webmic-btn-pos fixed z-[70] flex items-center gap-3">
         <button
           onClick={() => {
             if (isRecording) {

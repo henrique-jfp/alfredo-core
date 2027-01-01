@@ -122,6 +122,39 @@ body {
   .pt-safe {
     padding-top: env(safe-area-inset-top, 0px);
   }
+  .pt-safe-main {
+    padding-top: calc(env(safe-area-inset-top, 0px) + 0.75rem);
+  }
+  @media (min-width: 768px) {
+    .pt-safe-main {
+      padding-top: 1.5rem;
+    }
+  }
+  .pb-safe-nav {
+    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 0.65rem);
+  }
+  .webmic-target-pos {
+    top: calc(env(safe-area-inset-top, 0px) + 0.75rem);
+    right: 1rem;
+  }
+  .webmic-btn-pos {
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
+    left: 50%;
+    transform: translateX(-50%);
+  }
+  @media (min-width: 768px) {
+    .webmic-target-pos {
+      top: auto;
+      bottom: 2rem;
+      right: 5.5rem;
+    }
+    .webmic-btn-pos {
+      bottom: 1.75rem;
+      left: auto;
+      right: 1.75rem;
+      transform: none;
+    }
+  }
   .px-safe {
     padding-left: env(safe-area-inset-left, 0px);
     padding-right: env(safe-area-inset-right, 0px);

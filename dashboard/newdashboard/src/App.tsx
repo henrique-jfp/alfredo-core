@@ -118,7 +118,7 @@ export default function App() {
         <Sidebar activeTab={activeTab} onTabChange={setActiveTab} />
         
         <main 
-          className="relative z-10 flex min-w-0 flex-1 flex-col px-4 pt-4 transition-all duration-300 ease-out md:px-8 md:pt-6"
+          className="pt-safe-main relative z-10 flex min-w-0 flex-1 flex-col px-4 transition-all duration-300 ease-out md:px-8"
           style={{
             paddingBottom: keyboardHeight > 0 ? `${keyboardHeight}px` : undefined,
             height: '100dvh'

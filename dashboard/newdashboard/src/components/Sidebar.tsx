@@ -162,7 +162,7 @@ export function Sidebar({ activeTab, onTabChange }: SidebarProps) {
       </aside>
 
       {/* Mobile Bottom Navigation Bar */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 flex h-20 items-center justify-between px-4 pb-4 pt-2 border-t border-white/5 bg-[rgba(11,12,14,0.95)] backdrop-blur-2xl">
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 flex min-h-20 items-center justify-between px-4 pb-safe-nav pt-2 border-t border-white/5 bg-[rgba(11,12,14,0.95)] backdrop-blur-2xl">
         <button
           onClick={() => { onTabChange('visao-geral'); setMobileMenuOpen(false); }}
           className={cn("flex flex-col items-center justify-center gap-1.5 w-[20%]", activeTab === 'visao-geral' ? "text-brass-300" : "text-zinc-500 hover:text-zinc-300")}
