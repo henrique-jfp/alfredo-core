@@ -619,7 +619,12 @@ export function WeatherTab() {
                   <span className="text-[10px] font-medium text-white/70">{i === 0 ? 'Agora' : h.time}</span>
                   <WeatherIconByCode code={h.weather_code} size="sm" isNight={h.time < '06:00' || h.time > '18:30'} />
                   <span className="text-[14px] font-bold text-white tabular-nums">{fmtT(h.temp)}</span>
-                  {h.pop > 0 && <span className="text-[9px] text-sky-300/70 font-mono">{h.pop}%</span>}
+                  {h.pop > 0 && (
+                    <span className="inline-flex items-center gap-0.5 text-[9.5px] text-sky-300/85 font-mono" title="Chance de chuva">
+                      <Droplets className="h-2.5 w-2.5" />
+                      {h.pop}%
+                    </span>
+                  )}
                 </div>
               ))}
             </div>
@@ -639,25 +644,42 @@ export function WeatherTab() {
           </h4>
           <div className="flex flex-col gap-2">
             {daily.map((d, i) => {
-              const effectiveCode = d.pop >= 60 && d.weather_code >= 800 ? 500 : d.weather_code;
+              const rainMm = typeof d.precipitation_sum === 'number' && d.precipitation_sum > 0.1 ? `${d.precipitation_sum.toFixed(1)}mm` : null;
+              const uvLabel = typeof d.uv_index_max === 'number' && d.uv_index_max > 0 ? `UV ${Math.round(d.uv_index_max)}` : null;
+              const sunHours = typeof d.sunshine_duration === 'number' && d.sunshine_duration > 0 ? `${Math.round(d.sunshine_duration / 3600)}h sol` : null;
               return (
                 <div
                   key={i}
                   className="flex items-center justify-between gap-3 rounded-xl border border-white/5 bg-white/[0.015] px-3.5 py-2.5 hover:bg-white/[0.03] transition-colors"
                 >
-                  <div className="min-w-0 flex-1 md:flex md:items-center md:gap-3">
-                    <span className="block md:w-24 shrink-0 text-[13px] font-semibold text-[color:var(--text-primary)]">
+                  <div className="min-w-0 flex-1 md:flex md:items-center md:gap-4">
+                    <span className="block md:w-20 shrink-0 text-[13px] font-semibold text-[color:var(--text-primary)]">
                       {dayLabel(d.date)}
                     </span>
-                    <span className="block truncate text-[11.5px] md:text-[12px] text-[color:var(--text-secondary)] capitalize">
-                      {d.description}
-                    </span>
+                    <div className="min-w-0 flex-1">
+                      <span className="block truncate text-[12px] text-[color:var(--text-secondary)] capitalize">
+                        {d.description}
+                      </span>
+                      {(rainMm || uvLabel || sunHours) && (
+                        <span className="block truncate text-[10.5px] text-[color:var(--text-tertiary)]">
+                          {[rainMm ? `Chuva ${rainMm}` : null, uvLabel, sunHours].filter(Boolean).join(' · ')}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="flex items-center gap-3 shrink-0">
-                    <WeatherIconByCode code={effectiveCode} size="sm" />
-                    <span className="w-9 text-right text-[11px] font-mono text-sky-400/85">
-                      {d.pop > 0 ? `${d.pop}%` : ''}
+                  <div className="flex items-center gap-2.5 sm:gap-3.5 shrink-0">
+                    <WeatherIconByCode code={d.weather_code} size="sm" />
+                    <span
+                      className="inline-flex items-center justify-end gap-1 w-14 text-right text-[11px] font-mono text-sky-400/90"
+                      title="Probabilidade de chuva"
+                    >
+                      {d.pop > 0 ? (
+                        <>
+                          <CloudRain className="h-3 w-3 shrink-0" />
+                          <span>{d.pop}%</span>
+                        </>
+                      ) : null}
                     </span>
                     <span className="w-16 text-right text-[14px] font-bold text-[color:var(--text-primary)] tabular-nums">
                       {fmtT(d.max_temp)}{' '}

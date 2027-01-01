@@ -117,7 +117,9 @@ export function useWeather() {
             sunset: parseIsoToUnix(fc.daily.sunset[i]),
             moonrise: undefined,
             moonset: undefined,
-            sunshine_duration: fc.daily.sunshine_duration[i]
+            sunshine_duration: fc.daily.sunshine_duration[i],
+            uv_index_max: fc.daily.uv_index_max?.[i],
+            precipitation_sum: fc.daily.precipitation_sum?.[i],
           }))
         };
 
