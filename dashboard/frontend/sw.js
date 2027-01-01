@@ -1,4 +1,4 @@
-const CACHE_NAME = 'alfredo-os-v3';
+const CACHE_NAME = 'alfredo-os-v4';
 const STATIC_ASSETS = [
   '/manifest.webmanifest',
   '/icons/icon-192.png',

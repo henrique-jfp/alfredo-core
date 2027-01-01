@@ -465,3 +465,54 @@ body {
     box-shadow: 0 0 30px rgba(var(--accent-rgb), 0.2), 0 0 60px rgba(var(--accent-rgb), 0.1);
   }
 }
+
+/* Hologram avatar animations */
+@keyframes holoBreathe {
+  0%, 100% {
+    transform: translateY(0px) scaleY(1);
+  }
+  50% {
+    transform: translateY(-2px) scaleY(1.012);
+  }
+}
+
+@keyframes holoScan {
+  0% {
+    transform: translateY(-100%);
+  }
+  100% {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes holoGlitch {
+  0%, 88%, 100% {
+    transform: translateX(0);
+    opacity: 1;
+  }
+  90% {
+    transform: translateX(-2px);
+    opacity: 0.78;
+  }
+  93% {
+    transform: translateX(2px);
+    opacity: 0.92;
+  }
+  96% {
+    transform: translateX(-1px);
+    opacity: 0.75;
+  }
+}
+
+.holo-breathe {
+  animation: holoBreathe 3.8s ease-in-out infinite;
+}
+
+.holo-scan {
+  height: 36%;
+  animation: holoScan 3.4s linear infinite;
+}
+
+.holo-glitch {
+  animation: holoGlitch 2.2s steps(2, end) infinite;
+}

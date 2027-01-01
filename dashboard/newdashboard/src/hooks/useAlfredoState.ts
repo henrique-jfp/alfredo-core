@@ -1,33 +1,43 @@
 import { useState, useEffect, useCallback } from 'react';
 import type { AlfredoState } from '../components/AlfredoOrb';
 
+export function emitAlfredoState(state: AlfredoState) {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('alfredo:state', { detail: { state } }));
+  }
+}
+
 /**
  * Central hook for Alfredo's state machine.
- * Tracks the assistant's current state (idle/listening/thinking/speaking/executing/error).
- * Components can read the state and trigger transitions.
+ * Tracks the assistant's current state (idle/listening/thinking/speaking/executing/error)
+ * and voice audio level (0..1) from WebMic/UI commands.
  */
 export function useAlfredoState() {
   const [state, setState] = useState<AlfredoState>('idle');
+  const [audioLevel, setAudioLevel] = useState(0);
   const [lastEvent, setLastEvent] = useState<{ type: string; timestamp: number } | null>(null);
 
   const transitionTo = useCallback((newState: AlfredoState) => {
     setState(newState);
+    if (newState === 'idle' || newState === 'error') {
+      setAudioLevel(0);
+    }
     setLastEvent({ type: `state:${newState}`, timestamp: Date.now() });
   }, []);
 
-  // Auto-reset from thinking/speaking to idle after timeout
+  // Auto-reset from transient states to idle after timeout
   useEffect(() => {
     if (state === 'thinking') {
       const timer = setTimeout(() => {
-        // If no speaking state arrived, go back to idle after 8s
-        setState((prev) => prev === 'thinking' ? 'idle' : prev);
+        setState((prev) => (prev === 'thinking' ? 'idle' : prev));
       }, 8000);
       return () => clearTimeout(timer);
     }
     if (state === 'speaking') {
       const timer = setTimeout(() => {
         setState('idle');
-      }, 15000); // Max speaking duration before auto-idle
+        setAudioLevel(0);
+      }, 15000);
       return () => clearTimeout(timer);
     }
     if (state === 'executing') {
@@ -44,19 +54,29 @@ export function useAlfredoState() {
     }
   }, [state]);
 
-  // Expose connection to WebMic states via window events
+  // Expose connection to WebMic & UI states via window events
   useEffect(() => {
     const handleMicStart = () => transitionTo('listening');
     const handleMicStop = () => transitionTo('thinking');
     const handleMicResponse = () => transitionTo('speaking');
     const handleMicDone = () => transitionTo('idle');
     const handleMicError = () => transitionTo('error');
+    const handleGenericState = (e: Event) => {
+      const next = (e as CustomEvent<{ state?: AlfredoState }>).detail?.state;
+      if (next) transitionTo(next);
+    };
+    const handleAudioLevel = (e: Event) => {
+      const lvl = (e as CustomEvent<{ level?: number }>).detail?.level;
+      if (typeof lvl === 'number') setAudioLevel(lvl);
+    };
 
     window.addEventListener('alfredo:mic:start', handleMicStart);
     window.addEventListener('alfredo:mic:stop', handleMicStop);
     window.addEventListener('alfredo:mic:response', handleMicResponse);
     window.addEventListener('alfredo:mic:done', handleMicDone);
     window.addEventListener('alfredo:mic:error', handleMicError);
+    window.addEventListener('alfredo:state', handleGenericState);
+    window.addEventListener('alfredo:audio-level', handleAudioLevel);
 
     return () => {
       window.removeEventListener('alfredo:mic:start', handleMicStart);
@@ -64,8 +84,10 @@ export function useAlfredoState() {
       window.removeEventListener('alfredo:mic:response', handleMicResponse);
       window.removeEventListener('alfredo:mic:done', handleMicDone);
       window.removeEventListener('alfredo:mic:error', handleMicError);
+      window.removeEventListener('alfredo:state', handleGenericState);
+      window.removeEventListener('alfredo:audio-level', handleAudioLevel);
     };
   }, [transitionTo]);
 
-  return { state, lastEvent, transitionTo };
+  return { state, audioLevel, lastEvent, transitionTo };
 }

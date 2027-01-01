@@ -25,6 +25,8 @@ import { Modal } from '../ui/Modal';
 import { useToast } from '../Toast';
 import { WeatherIconByCode } from '../WeatherDisplay';
 import { useIsVisible } from '../../hooks/useIsVisible';
+import { AlfredoHologram } from '../AlfredoHologram';
+import { useAlfredoState, emitAlfredoState } from '../../hooks/useAlfredoState';
 
 type WidgetKey = 'compras' | 'tarefas' | 'lembretes';
 const RIO_TIME_ZONE = 'America/Sao_Paulo';
@@ -178,6 +180,7 @@ const TimerPill = React.memo(function TimerPill({
 export function OverviewTab() {
   const { toast } = useToast();
   const { ref, isVisible } = useIsVisible<HTMLDivElement>();
+  const { state: alfredoState, audioLevel } = useAlfredoState();
 
   const [stats, setStats] = useState<Stats | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>([]);
@@ -281,15 +284,18 @@ export function OverviewTab() {
     if (!commandText.trim()) return;
     setIsSending(true);
     setCommandError(null);
+    emitAlfredoState('executing');
     const startedAt = performance.now();
     try {
       await api.sendCommand(commandText);
       const latency = Math.max(0, Math.round(performance.now() - startedAt));
       setLastCommandLatencyMs(latency);
       setCommandText('');
+      emitAlfredoState('idle');
       toast('success', 'Comando executado', `${latency}ms`);
       fetchData();
     } catch (error) {
+      emitAlfredoState('error');
       setCommandError(error instanceof Error ? error.message : 'Erro ao enviar comando');
       toast('error', 'Erro ao enviar comando');
     } finally {
@@ -379,62 +385,71 @@ export function OverviewTab() {
     <div ref={ref} className="space-y-4 md:space-y-5 pb-32 md:pb-10">
       {/* 1. UNIFIED HERO HEADER */}
       <section className="alfredo-card p-4 md:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <LiveClock />
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex-1 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <LiveClock />
 
-          {weather ? (
-            <div className="flex items-center gap-2.5 md:gap-3.5 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-3 py-2 md:px-4 md:py-2.5 shrink-0">
-              <WeatherIconByCode code={weatherCode} size="sm" />
-              <div className="text-right">
-                <div className="text-[10px] font-medium uppercase tracking-[0.16em] text-[color:var(--text-tertiary)] hidden sm:block">
-                  {getGreeting(new Date())}
-                </div>
-                <div className="flex items-baseline justify-end gap-1.5">
-                  <span className="text-xl md:text-2xl font-semibold text-[color:var(--text-primary)] leading-none">
-                    {Math.round(parseFloat(String(weather.temperature)))}°
-                  </span>
-                  <span className="text-[11px] text-[color:var(--text-secondary)]">
-                    {weather.description}
-                  </span>
-                </div>
-                {(weather.max_temp || weather.min_temp) && (
-                  <div className="mt-0.5 flex items-center justify-end gap-1.5 text-[10px] font-mono text-[color:var(--text-tertiary)]">
-                    <span className="text-rose-300/80">↑{Math.round(parseFloat(String(weather.max_temp || weather.temperature)))}°</span>
-                    <span className="text-sky-300/80">↓{Math.round(parseFloat(String(weather.min_temp || weather.temperature)))}°</span>
+              {weather ? (
+                <div className="flex items-center gap-2.5 md:gap-3.5 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-3 py-2 md:px-4 md:py-2.5 shrink-0">
+                  <WeatherIconByCode code={weatherCode} size="sm" />
+                  <div className="text-right">
+                    <div className="text-[10px] font-medium uppercase tracking-[0.16em] text-[color:var(--text-tertiary)] hidden sm:block">
+                      {getGreeting(new Date())}
+                    </div>
+                    <div className="flex items-baseline justify-end gap-1.5">
+                      <span className="text-xl md:text-2xl font-semibold text-[color:var(--text-primary)] leading-none">
+                        {Math.round(parseFloat(String(weather.temperature)))}°
+                      </span>
+                      <span className="text-[11px] text-[color:var(--text-secondary)]">
+                        {weather.description}
+                      </span>
+                    </div>
+                    {(weather.max_temp || weather.min_temp) && (
+                      <div className="mt-0.5 flex items-center justify-end gap-1.5 text-[10px] font-mono text-[color:var(--text-tertiary)]">
+                        <span className="text-rose-300/80">↑{Math.round(parseFloat(String(weather.max_temp || weather.temperature)))}°</span>
+                        <span className="text-sky-300/80">↓{Math.round(parseFloat(String(weather.min_temp || weather.temperature)))}°</span>
+                      </div>
+                    )}
                   </div>
+                </div>
+              ) : (
+                <div className="h-[58px] w-[132px] md:w-[164px] rounded-2xl border border-white/[0.05] bg-white/[0.02] animate-pulse shrink-0" />
+              )}
+            </div>
+
+            <form onSubmit={handleCommandSubmit} className="mt-4">
+              <div className="flex items-center gap-2.5 rounded-xl border border-white/[0.08] bg-black/30 px-3.5 py-2.5 transition-all focus-within:border-brass-400/50 focus-within:bg-black/45">
+                <Sparkles className="h-4 w-4 shrink-0 text-brass-400/75" />
+                <input
+                  type="text"
+                  value={commandText}
+                  onChange={(e) => setCommandText(e.target.value)}
+                  disabled={isSending}
+                  placeholder="Pedir algo ao Alfredo..."
+                  className="flex-1 bg-transparent text-[14px] text-[color:var(--text-primary)] placeholder:text-[color:var(--text-tertiary)] outline-none min-w-0"
+                  aria-label="Comando para o Alfredo"
+                />
+                {commandText.trim() && (
+                  <button
+                    type="submit"
+                    disabled={isSending}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-brass-500/20 border border-brass-400/30 px-3 py-1.5 text-xs font-medium text-brass-300 hover:bg-brass-500/30 transition shrink-0"
+                  >
+                    {isSending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                    <span className="hidden sm:inline">Enviar</span>
+                  </button>
                 )}
               </div>
-            </div>
-          ) : (
-            <div className="h-[58px] w-[132px] md:w-[164px] rounded-2xl border border-white/[0.05] bg-white/[0.02] animate-pulse shrink-0" />
-          )}
-        </div>
-
-        <form onSubmit={handleCommandSubmit} className="mt-4">
-          <div className="flex items-center gap-2.5 rounded-xl border border-white/[0.08] bg-black/30 px-3.5 py-2.5 transition-all focus-within:border-brass-400/50 focus-within:bg-black/45">
-            <Sparkles className="h-4 w-4 shrink-0 text-brass-400/75" />
-            <input
-              type="text"
-              value={commandText}
-              onChange={(e) => setCommandText(e.target.value)}
-              disabled={isSending}
-              placeholder="Pedir algo ao Alfredo..."
-              className="flex-1 bg-transparent text-[14px] text-[color:var(--text-primary)] placeholder:text-[color:var(--text-tertiary)] outline-none min-w-0"
-              aria-label="Comando para o Alfredo"
-            />
-            {commandText.trim() && (
-              <button
-                type="submit"
-                disabled={isSending}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-brass-500/20 border border-brass-400/30 px-3 py-1.5 text-xs font-medium text-brass-300 hover:bg-brass-500/30 transition shrink-0"
-              >
-                {isSending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-                <span className="hidden sm:inline">Enviar</span>
-              </button>
-            )}
+              {commandError && <p className="mt-1.5 px-1 text-xs text-rose-400">{commandError}</p>}
+            </form>
           </div>
-          {commandError && <p className="mt-1.5 px-1 text-xs text-rose-400">{commandError}</p>}
-        </form>
+
+          {/* Palco do Holograma do Alfredo */}
+          <div className="flex items-center justify-center rounded-2xl border border-white/[0.06] bg-black/30 px-4 py-2.5 shrink-0">
+            <AlfredoHologram state={alfredoState} audioLevel={audioLevel} size="md" />
+          </div>
+        </div>
 
         {timers.length > 0 && (
           <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">

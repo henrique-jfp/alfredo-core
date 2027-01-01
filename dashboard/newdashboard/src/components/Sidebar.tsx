@@ -91,10 +91,14 @@ export function Sidebar({ activeTab, onTabChange }: SidebarProps) {
       <aside className="hidden md:flex w-[252px] flex-shrink-0 flex-col border-r border-white/[0.06] bg-[linear-gradient(180deg,rgba(16,17,21,0.96)_0%,rgba(10,11,14,0.99)_100%)] px-4 py-4 backdrop-blur-3xl z-40">
         {/* Logo */}
         <div className="mb-5 flex items-center gap-3 rounded-2xl border border-white/[0.06] bg-white/[0.025] px-3.5 py-3 shadow-[0_8px_24px_rgba(0,0,0,0.28)]">
-          <AlfredoOrb state={alfredoState} size="md" pulse={false} className="shrink-0" />
-          <div className="flex flex-col">
-            <h2 className="text-[18px] font-semibold tracking-tight text-[color:var(--text-primary)]">Alfredo OS</h2>
-            <span className="mt-0.5 text-[10px] font-semibold tracking-[0.2em] text-[color:var(--text-tertiary)]">OBSIDIAN &amp; BRASS</span>
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-brass-400/25 bg-black/50">
+            <img src="/alfredo-avatar/idle.webp" alt="Alfredo" className="h-full w-full object-cover object-top mix-blend-screen" />
+          </div>
+          <div className="flex flex-col min-w-0">
+            <h2 className="text-[17px] font-semibold tracking-tight text-[color:var(--text-primary)]">Alfredo OS</h2>
+            <span className="mt-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-[color:var(--text-tertiary)]">
+              {alfredoState === 'idle' ? 'Home OS · v3.0' : alfredoState}
+            </span>
           </div>
         </div>
 

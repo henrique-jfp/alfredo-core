@@ -1,8 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Mic, Square, Loader2, Volume2, MonitorSpeaker, Smartphone, ChevronDown } from 'lucide-react';
+import { Mic, Square, Loader2, Volume2, MonitorSpeaker, Smartphone } from 'lucide-react';
 import { cn } from '../lib/utils';
-import { StatusPulse } from './ui/DashboardPrimitives';
-import { api } from '../lib/api';
+import { AlfredoHologram } from './AlfredoHologram';
+import { useAlfredoState } from '../hooks/useAlfredoState';
 
 /** Dispatch a custom event so useAlfredoState (and the AlfredoOrb) stays in sync */
 function emitAlfredoEvent(type: string) {
@@ -19,7 +19,9 @@ export function WebMic() {
   const [availableSatellites, setAvailableSatellites] = useState<{device_id: string, name: string}[]>([]);
   const [showDropdown, setShowDropdown] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
+  const { state: alfredoState, audioLevel } = useAlfredoState();
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
+  const lastLevelEmitRef = useRef<number>(0);
 
   useEffect(() => {
     // Fetch online satellites initially and every 30s
@@ -87,9 +89,19 @@ export function WebMic() {
           if (!isRecordingRef.current) return;
           const inputData = e.inputBuffer.getChannelData(0);
           const pcmData = new Int16Array(inputData.length);
+          let sumSq = 0;
           for (let i = 0; i < inputData.length; i++) {
-            let s = Math.max(-1, Math.min(1, inputData[i]));
+            const sample = inputData[i];
+            sumSq += sample * sample;
+            let s = Math.max(-1, Math.min(1, sample));
             pcmData[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+          }
+          const nowTs = performance.now();
+          if (nowTs - lastLevelEmitRef.current > 90) {
+            lastLevelEmitRef.current = nowTs;
+            const rms = Math.sqrt(sumSq / Math.max(1, inputData.length));
+            const normalized = Math.min(1, rms * 6);
+            window.dispatchEvent(new CustomEvent('alfredo:audio-level', { detail: { level: normalized } }));
           }
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(pcmData.buffer);
@@ -261,9 +273,9 @@ export function WebMic() {
 
   return (
     <>
-      {/* Indicadores visuais de erro/status — só aparecem quando o microfone está ativo ou com erro */}
+      {/* Indicadores visuais com holograma flutuante — só aparecem quando o microfone está ativo ou com erro */}
       {(micError || isRecording || isProcessing || isPlaying) && (
-        <div className="fixed bottom-[5.5rem] left-1/2 z-[60] flex -translate-x-1/2 flex-col items-center gap-2 md:bottom-8 md:right-[9.5rem] md:left-auto md:translate-x-0 md:flex-row">
+        <div className="fixed bottom-[5.8rem] left-1/2 z-[60] flex -translate-x-1/2 flex-col items-center gap-2 md:bottom-24 md:right-7 md:left-auto md:translate-x-0">
           {micError && (
             <div className="alfredo-card whitespace-nowrap px-4 py-2.5 text-[12.5px] text-rose-400 border-rose-500/20 shadow-[0_0_24px_rgba(248,113,113,0.18)]">
               {micError}
@@ -271,15 +283,12 @@ export function WebMic() {
           )}
 
           {(isRecording || isProcessing || isPlaying) && (
-            <div className="alfredo-card flex items-center gap-2 rounded-full px-4 py-2">
-              {isRecording && <StatusPulse label="Ouvindo" tone="danger" />}
-              {isProcessing && (
-                <span className="alfredo-pill border-brass-500/20 bg-brass-500/10 text-brass-300">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  Pensando
-                </span>
-              )}
-              {isPlaying && <StatusPulse label="Falando" tone="info" icon={Volume2} />}
+            <div className="alfredo-card flex flex-col items-center px-3 pt-2.5 pb-1.5 shadow-2xl border-white/15">
+              <AlfredoHologram
+                state={isRecording ? 'listening' : isProcessing ? 'thinking' : isPlaying ? 'speaking' : alfredoState}
+                audioLevel={audioLevel}
+                size="sm"
+              />
             </div>
           )}
         </div>
