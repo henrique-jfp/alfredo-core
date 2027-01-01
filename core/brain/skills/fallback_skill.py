@@ -108,7 +108,10 @@ class FallbackSkill(Skill):
         return reply
 
     def _call_gemini(self, text: str, history: list, system_prompt: str, db: Any, room_id: str) -> str:
-        api_key = os.getenv("GEMINI_API_KEY")
+        from core.services.key_manager import next_gemini_key
+        api_key, _, _ = next_gemini_key()
+        if not api_key:
+            api_key = os.getenv("GEMINI_API_KEY")
         if not api_key or api_key == "sua_chave_aqui":
             raise ValueError("Chave da Gemini API não configurada.")
             
@@ -120,7 +123,7 @@ class FallbackSkill(Skill):
             
         gemini_history.append({"role": "user", "parts": [{"text": text}]})
             
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={api_key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key={api_key}"
         
         payload = {
             "system_instruction": {

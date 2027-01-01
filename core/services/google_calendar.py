@@ -112,7 +112,7 @@ def get_credentials(db: Session) -> Optional[Credentials]:
     integ = db.query(models.AppIntegration).filter(
         models.AppIntegration.app_name == "google_calendar"
     ).first()
-    if not integ or not integ.token_data:
+    if not integ or not integ.is_connected or not integ.token_data:
         return None
     try:
         token_info = json.loads(integ.token_data)
@@ -123,7 +123,14 @@ def get_credentials(db: Session) -> Optional[Credentials]:
             db.commit()
         return creds
     except Exception as e:
-        logger.error(f"Erro ao carregar credenciais Google: {e}")
+        err_lower = str(e).lower()
+        if any(k in err_lower for k in ("deleted_client", "invalid_client", "invalid_grant", "unauthorized_client")):
+            # Erro permanente de OAuth: desliga a integração para estancar o loop de retries no log
+            integ.is_connected = False
+            db.commit()
+            logger.error(f"Google Calendar desconectado automaticamente (OAuth inválido/removido): {e}")
+        else:
+            logger.error(f"Erro ao carregar credenciais Google: {e}")
         return None
 
 def get_calendar_service(credentials: Credentials):
@@ -219,6 +226,8 @@ def delete_event(db: Session, event: models.Event) -> bool:
 
 def push_pending_events(db: Session, room_id: Optional[str] = None) -> int:
     """Empurra eventos LOCAIS que ainda não foram sincronizados com o Google."""
+    if not get_credentials(db):
+        return 0
     query = db.query(models.Event).filter(
         models.Event.google_event_id.is_(None),
         models.Event.source == "LOCAL"

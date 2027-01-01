@@ -131,12 +131,24 @@ class GroqSTT:
                 if not gem_key:
                     return ""
                 genai.configure(api_key=gem_key)
-                model = genai.GenerativeModel('gemini-1.5-flash')
-                logger.info("Enviando áudio para Gemini 1.5 Flash (Fallback STT)...")
-                response = model.generate_content([
-                    {"mime_type": "audio/wav", "data": wav_bytes},
-                    "Transcreva o que foi dito neste áudio. Escreva APENAS a transcrição exata em português, sem aspas, sem adicionar nenhuma outra palavra."
-                ])
+                prompt_stt = "Transcreva o que foi dito neste áudio. Escreva APENAS a transcrição exata em português, sem aspas, sem adicionar nenhuma outra palavra."
+                response = None
+                last_gem_err = None
+                for model_name in ("gemini-3.1-flash-lite", "gemini-2.5-flash"):
+                    try:
+                        model = genai.GenerativeModel(model_name)
+                        logger.info(f"Enviando áudio para {model_name} (Fallback STT)...")
+                        response = model.generate_content([
+                            {"mime_type": "audio/wav", "data": wav_bytes},
+                            prompt_stt,
+                        ])
+                        break
+                    except Exception as m_err:
+                        last_gem_err = m_err
+                        if "404" not in str(m_err) and "not found" not in str(m_err).lower():
+                            raise
+                if response is None and last_gem_err:
+                    raise last_gem_err
                 text = response.text.strip().lower()
                 import string
                 text = text.translate(str.maketrans('', '', string.punctuation))

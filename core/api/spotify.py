@@ -139,11 +139,13 @@ async def stream_now_playing(request: Request):
                     break
                 data, is_auth_err = await asyncio.to_thread(_poll_now_playing_sync, redirect_uri)
                 if is_auth_err:
+                    detail = str(data.get("detail") or "")
                     if not auth_error_logged:
-                        logger.warning(f"Spotify não autenticado/invalid_client no SSE now-playing (pausando polling por 60s): {data.get('detail')}")
+                        logger.warning(f"Spotify não autenticado/inválido no SSE now-playing (pausando polling): {detail}")
                         auth_error_logged = True
                     yield f"data: {json.dumps({'error': 'not_authenticated'})}\n\n"
-                    await asyncio.sleep(60)
+                    # Se o client OAuth foi invalidado/revogado, espaça para 5 min para não poluir logs
+                    await asyncio.sleep(300 if "invalid_client" in detail.lower() else 60)
                     continue
 
                 auth_error_logged = False

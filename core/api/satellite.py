@@ -195,8 +195,13 @@ async def websocket_satellite_endpoint(websocket: WebSocket, device_id: str, tar
                     await asyncio.sleep(delay)
                         
             import json
-            satellite_logger.info("Enviando tts_end para o satelite...")
-            await websocket.send_text(json.dumps({"type": "tts_end"}))
+            try:
+                from starlette.websockets import WebSocketState
+                if websocket.client_state == WebSocketState.CONNECTED:
+                    satellite_logger.info("Enviando tts_end para o satelite...")
+                    await websocket.send_text(json.dumps({"type": "tts_end"}))
+            except Exception as send_err:
+                satellite_logger.debug(f"WebSocket já fechado antes do tts_end ({device_id}): {send_err}")
         except Exception as e:
             satellite_logger.error(f"Erro ao processar frase do {device_id}: {e}")
         finally:

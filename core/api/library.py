@@ -306,7 +306,7 @@ async def get_chapter_audio(book_id: int, chapter_index: int, db: Session = Depe
 
 
 @router.post("/books/{book_id}/pause")
-def pause_book(book_id: int, req: RoomRequest, db: Session = Depends(get_db)):
+async def pause_book(book_id: int, req: RoomRequest, db: Session = Depends(get_db)):
     """Pausa a leitura no cômodo."""
     session = (
         db.query(models.SessionState)
@@ -319,7 +319,7 @@ def pause_book(book_id: int, req: RoomRequest, db: Session = Depends(get_db)):
         session.state_data = json.dumps(state)
         db.commit()
 
-    # Enviar comando de parar áudio para o satélite
+    # Enviar comando de parar áudio para o satélite sem bloquear o endpoint
     asyncio.create_task(_send_stop_to_satellite(req.room_id))
 
     return {"status": "paused"}
