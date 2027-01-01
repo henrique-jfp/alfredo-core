@@ -261,33 +261,38 @@ export function WebMic() {
 
   return (
     <>
-      {/* Target Device Dropdown and Visual Indicators - Posicionados no topo do Mic no mobile, ou na esquerda no desktop */}
-      <div className="fixed bottom-[6.5rem] left-1/2 z-[60] flex -translate-x-1/2 flex-col items-center gap-3 md:bottom-8 md:right-[5.5rem] md:left-auto md:translate-x-0 md:flex-row">
-        {micError && (
-          <div className="alfredo-card whitespace-nowrap px-4 py-3 text-[13px] text-rose-400 border-rose-500/20 shadow-[0_0_24px_rgba(248,113,113,0.18)]">
-            {micError}
-          </div>
-        )}
+      {/* Indicadores visuais de erro/status — só aparecem quando o microfone está ativo ou com erro */}
+      {(micError || isRecording || isProcessing || isPlaying) && (
+        <div className="fixed bottom-[5.5rem] left-1/2 z-[60] flex -translate-x-1/2 flex-col items-center gap-2 md:bottom-8 md:right-[9.5rem] md:left-auto md:translate-x-0 md:flex-row">
+          {micError && (
+            <div className="alfredo-card whitespace-nowrap px-4 py-2.5 text-[12.5px] text-rose-400 border-rose-500/20 shadow-[0_0_24px_rgba(248,113,113,0.18)]">
+              {micError}
+            </div>
+          )}
 
-        {(isRecording || isProcessing || isPlaying) && (
-          <div className="alfredo-card flex items-center gap-2 rounded-full px-4 py-2">
-            {isRecording && <StatusPulse label="Ouvindo" tone="danger" />}
-            {isProcessing && (
-              <span className="alfredo-pill border-brass-500/20 bg-brass-500/10 text-brass-300">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                Pensando
-              </span>
-            )}
-            {isPlaying && <StatusPulse label="Falando" tone="info" icon={Volume2} />}
-          </div>
-        )}
+          {(isRecording || isProcessing || isPlaying) && (
+            <div className="alfredo-card flex items-center gap-2 rounded-full px-4 py-2">
+              {isRecording && <StatusPulse label="Ouvindo" tone="danger" />}
+              {isProcessing && (
+                <span className="alfredo-pill border-brass-500/20 bg-brass-500/10 text-brass-300">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Pensando
+                </span>
+              )}
+              {isPlaying && <StatusPulse label="Falando" tone="info" icon={Volume2} />}
+            </div>
+          )}
+        </div>
+      )}
 
-        {/* Output Target Selector */}
+      {/* Output Target Selector — canto superior direito no mobile, ao lado do mic no desktop */}
+      <div className="fixed top-3.5 right-4 z-[60] md:top-auto md:bottom-8 md:right-[5.5rem]">
         <div className="relative">
           <button 
             onClick={() => setShowDropdown(!showDropdown)}
-            className="flex h-[42px] w-[42px] items-center justify-center rounded-full border border-white/5 bg-[rgba(15,16,20,0.95)] text-[color:var(--text-secondary)] shadow-[0_8px_32px_rgba(0,0,0,0.4)] transition-all hover:bg-white/[0.04] active:scale-95"
+            className="flex h-10 w-10 md:h-[42px] md:w-[42px] items-center justify-center rounded-full border border-white/10 bg-[rgba(15,16,20,0.92)] text-[color:var(--text-secondary)] shadow-[0_8px_24px_rgba(0,0,0,0.45)] backdrop-blur-md transition-all hover:bg-white/[0.06] active:scale-95"
             title="Onde o Alfredo vai falar?"
+            aria-label="Selecionar onde o Alfredo vai falar"
           >
             {targetDevice ? (
               <MonitorSpeaker className="h-[18px] w-[18px] text-brass-400" />
@@ -299,13 +304,16 @@ export function WebMic() {
           {showDropdown && (
             <>
               <div className="fixed inset-0 z-40" onClick={() => setShowDropdown(false)} />
-              <div className="absolute bottom-full left-1/2 md:left-auto md:right-0 mb-3 z-50 w-48 -translate-x-1/2 md:translate-x-0 rounded-2xl border border-white/10 bg-[rgba(15,16,20,0.95)] backdrop-blur-xl p-2 shadow-2xl animate-in fade-in slide-in-from-bottom-2">
+              <div className="absolute top-full right-0 mt-2 md:top-auto md:bottom-full md:mt-0 md:mb-3 z-50 w-52 rounded-2xl border border-white/10 bg-[rgba(15,16,20,0.97)] backdrop-blur-xl p-2 shadow-2xl animate-in fade-in">
+                <div className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--text-tertiary)]">
+                  Responder em
+                </div>
                 <div className="flex flex-col gap-1">
                   <button
                     onClick={() => { setTargetDevice(null); setShowDropdown(false); }}
                     className={cn("flex items-center gap-3 rounded-xl px-3 py-2 text-left text-[13px] transition-colors", targetDevice === null ? "bg-white/10 text-white" : "text-zinc-400 hover:bg-white/5 hover:text-white")}
                   >
-                    <Smartphone className="h-4 w-4" />
+                    <Smartphone className="h-4 w-4 text-emerald-400" />
                     <span>Este Celular</span>
                   </button>
                   

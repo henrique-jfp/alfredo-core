@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../../lib/api';
-import { Satellite } from '../../types';
+import { Satellite, ROOM_LABELS, RoomId } from '../../types';
 import {
   Activity,
   Cpu,
@@ -47,6 +47,30 @@ export function SatellitesTab() {
   );
 }
 
+function getFriendlySatName(sat: Satellite): string {
+  const id = (sat.device_id || '').toLowerCase();
+  const hw = (sat.hardware || '').toLowerCase();
+  if (id === 'server-satellite-sala' || hw.includes('linux-server-satellite')) {
+    return 'Satélite Sala';
+  }
+  return sat.hardware || sat.device_id;
+}
+
+function getFriendlyRoomName(roomId?: string): string {
+  if (!roomId) return 'Casa';
+  return ROOM_LABELS[roomId as RoomId] || roomId.replace(/^ROOM_/, '').replace(/_/g, ' ');
+}
+
+function isRealHouseSatellite(sat: Satellite): boolean {
+  if (sat.is_online) return true;
+  const id = (sat.device_id || '').toLowerCase();
+  const hw = (sat.hardware || '').toLowerCase();
+  if (id === 'server-satellite-sala' || id === 'sat_living') return true;
+  if (hw.includes('windows-desktop') || hw.includes('web-browser') || hw.includes('android phone')) return false;
+  if ((sat.room_id || '').toLowerCase() === 'bedroom_casal' || id === 'sat_bedroom') return false;
+  return sat.room_id === 'ROOM_LIVING';
+}
+
 function SatellitesTabContent() {
   const [satellites, setSatellites] = useState<Satellite[]>([]);
   const [selectedSat, setSelectedSat] = useState<Satellite | null>(null);
@@ -69,13 +93,14 @@ function SatellitesTabContent() {
       setIsLoading(true);
       try {
         const data = await api.getSatellites();
-        const validData = Array.isArray(data) ? data : [];
+        const rawData = Array.isArray(data) ? data : [];
+        const validData = rawData.filter(isRealHouseSatellite);
         if (!mounted) return;
         setSatellites(validData);
         if (validData.length > 0) {
           const livingRoomSat =
-            validData.find((sat) => sat.room_id === 'ROOM_LIVING') ||
             validData.find((sat) => sat.device_id === 'server-satellite-sala') ||
+            validData.find((sat) => sat.room_id === 'ROOM_LIVING') ||
             validData[0];
           setSelectedSat(livingRoomSat);
           setVolume(livingRoomSat.volume ?? 70);
@@ -277,30 +302,26 @@ function SatellitesTabContent() {
                     key={sat.device_id}
                     onClick={() => setSelectedSat(sat)}
                     className={cn(
-                      'relative flex flex-col gap-3 overflow-hidden rounded-2xl border p-4 text-left transition-all duration-200',
+                      'relative flex flex-col gap-2.5 overflow-hidden rounded-2xl border p-4 text-left transition-all duration-200',
                       isActive
                         ? 'border-brass-500/25 bg-brass-500/10 shadow-[0_0_24px_rgba(212,162,78,0.12)]'
                         : 'border-white/5 bg-white/[0.02] hover:border-white/10 hover:bg-white/[0.04]'
                     )}
                   >
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <div className="text-[15px] font-semibold text-[color:var(--text-primary)]">{sat.hardware}</div>
-                        <div className="mt-1 flex items-center gap-2 text-[12px] text-[color:var(--text-secondary)]">
-                          <span className="font-mono">{sat.device_id?.split('-')[0] || 'Unk'}</span>
-                          <span>·</span>
-                          <span>{sat.room_id}</span>
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[15px] font-semibold text-[color:var(--text-primary)]">
+                          {getFriendlySatName(sat)}
+                        </div>
+                        <div className="mt-0.5 truncate text-[12px] text-[color:var(--text-secondary)]">
+                          {getFriendlyRoomName(sat.room_id)} · {sat.hardware}
                         </div>
                       </div>
-                      <StatusPulse label={sat.is_online ? 'ONLINE' : 'OFFLINE'} tone={sat.is_online ? 'success' : 'danger'} />
+                      <StatusPulse label={sat.is_online ? 'ONLINE' : 'OFFLINE'} tone={sat.is_online ? 'success' : 'danger'} className="shrink-0" />
                     </div>
-                    <div className="mt-1 flex items-center gap-2">
-                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-black/30">
-                        <div className={cn('h-full rounded-full', sat.is_online ? 'bg-emerald-400' : 'bg-rose-400')} style={{ width: `${sat.is_online ? 85 : 35}%` }} />
-                      </div>
-                      <span className="text-[11px] font-medium uppercase tracking-[0.16em] text-[color:var(--text-tertiary)]">
-                        {sat.is_online ? 'vivo' : 'sem sinal'}
-                      </span>
+                    <div className="flex items-center justify-between text-[11px] text-[color:var(--text-tertiary)]">
+                      <span>{sat.is_online ? 'Conexão WebSocket ativa' : 'Aguardando conexão do dispositivo'}</span>
+                      <span className="font-mono">Vol {sat.volume ?? 70}%</span>
                     </div>
                   </button>
                 );
@@ -321,15 +342,15 @@ function SatellitesTabContent() {
           ) : (
             <>
               <div className="flex items-start justify-between gap-4">
-                <div>
+                <div className="min-w-0">
                   <div className="alfredo-section-label">Detalhes</div>
-                  <h2 className="mt-2 text-[24px] font-semibold tracking-tight text-[color:var(--text-primary)] md:text-[28px]">
-                    {selectedSat.hardware}
+                  <h2 className="mt-2 truncate text-[22px] font-semibold tracking-tight text-[color:var(--text-primary)] md:text-[28px]">
+                    {getFriendlySatName(selectedSat)}
                   </h2>
                   <div className="mt-3 flex flex-wrap gap-2">
-                    <StatusPulse label={selectedSat.is_online ? 'Online (WebSockets)' : 'Offline (HTTP)'} tone={selectedSat.is_online ? 'success' : 'danger'} />
-                    {selectedSat.is_online && <StatusPulse label="Latência estável" tone="info" />}
-                    <StatusPulse label={`Room ${selectedSat.room_id}`} tone="brass" />
+                    <StatusPulse label={selectedSat.is_online ? 'Online' : 'Offline'} tone={selectedSat.is_online ? 'success' : 'danger'} />
+                    {selectedSat.is_online && <StatusPulse label="Áudio em tempo real" tone="info" />}
+                    <StatusPulse label={getFriendlyRoomName(selectedSat.room_id)} tone="brass" />
                   </div>
                 </div>
 

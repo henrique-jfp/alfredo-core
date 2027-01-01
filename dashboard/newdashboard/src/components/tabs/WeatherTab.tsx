@@ -419,7 +419,8 @@ function dayLabel(dateStr: string): string {
   tomorrow.setDate(tomorrow.getDate() + 1);
   if (dateStr === today.toISOString().slice(0, 10)) return 'Hoje';
   if (dateStr === tomorrow.toISOString().slice(0, 10)) return 'Amanhã';
-  return d.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('-feira', '');
+  const raw = d.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('-feira', '');
+  return raw.charAt(0).toUpperCase() + raw.slice(1);
 }
 
 function windDir(deg: number) {
@@ -541,7 +542,7 @@ export function WeatherTab() {
     'from-sky-500/20 via-blue-600/10 to-slate-900';
 
   return (
-    <div className="h-full overflow-y-auto overflow-x-hidden pb-28 md:pb-10 pr-1">
+    <div className="h-full overflow-y-auto overflow-x-hidden pb-32 md:pb-10 pr-1">
       <div className="flex flex-col gap-5">
 
         {/* ── Status & Unit Bar ── */}
@@ -636,25 +637,36 @@ export function WeatherTab() {
           <h4 className="text-[10px] font-bold uppercase tracking-[0.2em] text-[color:var(--text-tertiary)] mb-4">
             PREVISÃO PARA 7 DIAS
           </h4>
-          <div className="flex flex-col gap-1.5">
-            {daily.map((d, i) => (
-              <div
-                key={i}
-                className="grid grid-cols-[5rem_3rem_1fr_3rem_5rem] md:grid-cols-[6rem_3rem_1fr_3rem_6rem] items-center gap-2 rounded-xl border border-white/5 bg-white/[0.015] px-3 py-2.5 hover:bg-white/[0.03] transition-colors"
-              >
-                <span className="text-[13px] font-semibold text-[color:var(--text-primary)]">{dayLabel(d.date)}</span>
-                <WeatherIconByCode code={d.weather_code} size="sm" />
-                <span className="text-[12px] text-[color:var(--text-secondary)] truncate px-1 capitalize">{d.description}</span>
-                {d.pop > 0 ? (
-                  <span className="text-[11px] text-sky-400/80 font-mono text-right">{d.pop}%</span>
-                ) : (
-                  <span />
-                )}
-                <span className="text-[14px] font-bold text-[color:var(--text-primary)] tabular-nums text-right">
-                  {fmtT(d.max_temp)} <span className="text-[color:var(--text-tertiary)] font-normal text-[11px]">{fmtT(d.min_temp)}</span>
-                </span>
-              </div>
-            ))}
+          <div className="flex flex-col gap-2">
+            {daily.map((d, i) => {
+              const effectiveCode = d.pop >= 60 && d.weather_code >= 800 ? 500 : d.weather_code;
+              return (
+                <div
+                  key={i}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-white/5 bg-white/[0.015] px-3.5 py-2.5 hover:bg-white/[0.03] transition-colors"
+                >
+                  <div className="min-w-0 flex-1 md:flex md:items-center md:gap-3">
+                    <span className="block md:w-24 shrink-0 text-[13px] font-semibold text-[color:var(--text-primary)]">
+                      {dayLabel(d.date)}
+                    </span>
+                    <span className="block truncate text-[11.5px] md:text-[12px] text-[color:var(--text-secondary)] capitalize">
+                      {d.description}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-3 shrink-0">
+                    <WeatherIconByCode code={effectiveCode} size="sm" />
+                    <span className="w-9 text-right text-[11px] font-mono text-sky-400/85">
+                      {d.pop > 0 ? `${d.pop}%` : ''}
+                    </span>
+                    <span className="w-16 text-right text-[14px] font-bold text-[color:var(--text-primary)] tabular-nums">
+                      {fmtT(d.max_temp)}{' '}
+                      <span className="text-[color:var(--text-tertiary)] font-normal text-[11px]">{fmtT(d.min_temp)}</span>
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
 

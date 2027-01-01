@@ -76,6 +76,12 @@ function getGreeting(date: Date): string {
   return 'Boa noite';
 }
 
+function formatLatency(ms?: number | null): string {
+  if (typeof ms !== 'number' || ms <= 0) return '—';
+  if (ms >= 1000) return `${(ms / 1000).toFixed(1).replace('.', ',')}s`;
+  return `${Math.round(ms)}ms`;
+}
+
 const LiveClock = React.memo(function LiveClock() {
   const [time, setTime] = useState(() => new Date());
 
@@ -86,8 +92,9 @@ const LiveClock = React.memo(function LiveClock() {
 
   return (
     <div className="min-w-0">
-      <div className="text-[10px] md:text-[11px] font-semibold uppercase tracking-[0.2em] text-brass-400/80 truncate">
-        {formatRio(time, { weekday: 'long', day: '2-digit', month: 'short' })}
+      <div className="text-[10px] md:text-[11px] font-semibold uppercase tracking-[0.16em] text-brass-400/80">
+        <span className="sm:hidden">{formatRio(time, { weekday: 'short', day: '2-digit', month: 'short' })}</span>
+        <span className="hidden sm:inline">{formatRio(time, { weekday: 'long', day: '2-digit', month: 'short' })}</span>
       </div>
       <div className="mt-1 flex items-baseline gap-1.5">
         <h1
@@ -349,11 +356,11 @@ export function OverviewTab() {
 
   const weatherCode = weather?.weather_code ?? 0;
   const avgLatency = useMemo(() => {
-    if (lastCommandLatencyMs !== null) return `${lastCommandLatencyMs}ms`;
+    if (lastCommandLatencyMs !== null) return formatLatency(lastCommandLatencyMs);
     const recent = history.slice(0, 5).filter((h) => typeof h.latency_ms === 'number' && h.latency_ms > 0);
     if (!recent.length) return '—';
     const avg = Math.round(recent.reduce((s, h) => s + (h.latency_ms || 0), 0) / recent.length);
-    return `${avg}ms`;
+    return formatLatency(avg);
   }, [history, lastCommandLatencyMs]);
 
   const groupedCompras = useMemo(() => {
@@ -369,10 +376,10 @@ export function OverviewTab() {
   }, [lists.compras]);
 
   return (
-    <div ref={ref} className="space-y-4 md:space-y-5 pb-28 md:pb-10">
+    <div ref={ref} className="space-y-4 md:space-y-5 pb-32 md:pb-10">
       {/* 1. UNIFIED HERO HEADER */}
       <section className="alfredo-card p-4 md:p-6">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <LiveClock />
 
           {weather ? (
@@ -386,7 +393,7 @@ export function OverviewTab() {
                   <span className="text-xl md:text-2xl font-semibold text-[color:var(--text-primary)] leading-none">
                     {Math.round(parseFloat(String(weather.temperature)))}°
                   </span>
-                  <span className="text-[11px] text-[color:var(--text-secondary)] truncate max-w-[72px] md:max-w-none">
+                  <span className="text-[11px] text-[color:var(--text-secondary)]">
                     {weather.description}
                   </span>
                 </div>
@@ -411,7 +418,7 @@ export function OverviewTab() {
               value={commandText}
               onChange={(e) => setCommandText(e.target.value)}
               disabled={isSending}
-              placeholder="Comande o Alfredo — luzes, ventilador, listas..."
+              placeholder="Pedir algo ao Alfredo..."
               className="flex-1 bg-transparent text-[14px] text-[color:var(--text-primary)] placeholder:text-[color:var(--text-tertiary)] outline-none min-w-0"
               aria-label="Comando para o Alfredo"
             />
@@ -486,7 +493,13 @@ export function OverviewTab() {
                       {shortRoomLabel(room.name)}
                     </div>
                     <div className="text-[11px] text-[color:var(--text-tertiary)]">
-                      {isUnavailable ? 'Offline' : isOn ? 'Acesa' : 'Toque p/ alternar'}
+                      {isUnavailable
+                        ? 'Offline'
+                        : room.lightEntityId.startsWith('light.')
+                        ? isOn
+                          ? 'Acesa'
+                          : 'Apagada'
+                        : 'Cena · Alternar'}
                     </div>
                   </div>
                 </button>
@@ -498,44 +511,44 @@ export function OverviewTab() {
       )}
 
       {/* 3. COMPACT METRIC STRIP */}
-      <section className="grid grid-cols-3 gap-2.5 md:gap-4">
-        <div className="alfredo-card flex items-center gap-2.5 md:gap-3.5 p-3 md:p-4">
-          <div className="flex h-8 w-8 md:h-10 md:w-10 shrink-0 items-center justify-center rounded-xl border border-sky-400/20 bg-sky-400/10 text-sky-300">
-            <MessageSquare className="h-4 w-4" />
+      <section className="grid grid-cols-3 gap-2 md:gap-4">
+        <div className="alfredo-card flex flex-col sm:flex-row items-start sm:items-center gap-1.5 sm:gap-3.5 p-3 md:p-4">
+          <div className="flex h-7 w-7 md:h-10 md:w-10 shrink-0 items-center justify-center rounded-xl border border-sky-400/20 bg-sky-400/10 text-sky-300">
+            <MessageSquare className="h-3.5 w-3.5 md:h-4 md:w-4" />
           </div>
           <div className="min-w-0">
-            <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[color:var(--text-tertiary)] truncate">
+            <div className="text-[9.5px] sm:text-[10px] font-medium uppercase tracking-[0.06em] sm:tracking-[0.14em] text-[color:var(--text-tertiary)]">
               Conversas
             </div>
-            <div className="text-lg md:text-2xl font-semibold text-[color:var(--text-primary)] leading-tight tabular-nums">
+            <div className="text-base sm:text-lg md:text-2xl font-semibold text-[color:var(--text-primary)] leading-tight tabular-nums">
               {stats?.interactions ?? '—'}
             </div>
           </div>
         </div>
 
-        <div className="alfredo-card flex items-center gap-2.5 md:gap-3.5 p-3 md:p-4">
-          <div className="flex h-8 w-8 md:h-10 md:w-10 shrink-0 items-center justify-center rounded-xl border border-brass-400/20 bg-brass-400/10 text-brass-300">
-            <Clock className="h-4 w-4" />
+        <div className="alfredo-card flex flex-col sm:flex-row items-start sm:items-center gap-1.5 sm:gap-3.5 p-3 md:p-4">
+          <div className="flex h-7 w-7 md:h-10 md:w-10 shrink-0 items-center justify-center rounded-xl border border-brass-400/20 bg-brass-400/10 text-brass-300">
+            <Clock className="h-3.5 w-3.5 md:h-4 md:w-4" />
           </div>
           <div className="min-w-0">
-            <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[color:var(--text-tertiary)] truncate">
+            <div className="text-[9.5px] sm:text-[10px] font-medium uppercase tracking-[0.06em] sm:tracking-[0.14em] text-[color:var(--text-tertiary)]">
               Timers
             </div>
-            <div className="text-lg md:text-2xl font-semibold text-[color:var(--text-primary)] leading-tight tabular-nums">
+            <div className="text-base sm:text-lg md:text-2xl font-semibold text-[color:var(--text-primary)] leading-tight tabular-nums">
               {stats?.active_timers ?? 0}
             </div>
           </div>
         </div>
 
-        <div className="alfredo-card flex items-center gap-2.5 md:gap-3.5 p-3 md:p-4">
-          <div className="flex h-8 w-8 md:h-10 md:w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-400/20 bg-emerald-400/10 text-emerald-300">
-            <Zap className="h-4 w-4" />
+        <div className="alfredo-card flex flex-col sm:flex-row items-start sm:items-center gap-1.5 sm:gap-3.5 p-3 md:p-4">
+          <div className="flex h-7 w-7 md:h-10 md:w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-400/20 bg-emerald-400/10 text-emerald-300">
+            <Zap className="h-3.5 w-3.5 md:h-4 md:w-4" />
           </div>
           <div className="min-w-0">
-            <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[color:var(--text-tertiary)] truncate">
-              Resposta
+            <div className="text-[9.5px] sm:text-[10px] font-medium uppercase tracking-[0.06em] sm:tracking-[0.14em] text-[color:var(--text-tertiary)]">
+              Latência
             </div>
-            <div className="text-lg md:text-2xl font-semibold text-[color:var(--text-primary)] leading-tight tabular-nums">
+            <div className="text-base sm:text-lg md:text-2xl font-semibold text-[color:var(--text-primary)] leading-tight tabular-nums">
               {avgLatency}
             </div>
           </div>
@@ -590,7 +603,7 @@ export function OverviewTab() {
                       <div className="flex items-center gap-2 shrink-0 font-mono text-[10px]">
                         {item.latency_ms ? (
                           <span className="rounded-md bg-white/[0.04] px-1.5 py-0.5 text-brass-300/80">
-                            {Math.round(item.latency_ms)}ms
+                            {formatLatency(item.latency_ms)}
                           </span>
                         ) : null}
                         <span>{timeStr}</span>

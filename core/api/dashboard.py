@@ -626,14 +626,24 @@ def _compute_next_run_label(r: models.Routine, now: datetime) -> str:
         if r.skip_holidays and is_holiday_br(cand_date)[0]:
             continue
         if offset == 0:
-            # Verifica se ainda vai disparar hoje (considerando repeat_until se houver)
-            check_hh, check_mm = hh, mm
+            now_min = now.hour * 60 + now.minute
+            start_min = hh * 60 + mm
             if r.repeat_interval_minutes and r.repeat_until:
                 try:
-                    check_hh, check_mm = [int(x) for x in r.repeat_until.split(":")]
+                    u_hh, u_mm = [int(x) for x in r.repeat_until.split(":")]
+                    until_min = u_hh * 60 + u_mm
                 except Exception:
-                    pass
-            if (now.hour, now.minute) >= (check_hh, check_mm):
+                    until_min = start_min
+                if now_min < start_min:
+                    return f"Hoje às {r.trigger_value}"
+                if now_min < until_min:
+                    step = max(1, int(r.repeat_interval_minutes))
+                    steps_passed = ((now_min - start_min) // step) + 1
+                    next_min = start_min + steps_passed * step
+                    if next_min <= until_min:
+                        return f"Hoje às {next_min // 60:02d}:{next_min % 60:02d}"
+                continue
+            if now_min >= start_min:
                 continue
             return f"Hoje às {r.trigger_value}"
         if offset == 1:

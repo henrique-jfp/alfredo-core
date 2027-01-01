@@ -359,6 +359,7 @@ export function RoutinesTab() {
   const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
   const [formData, setFormData] = useState<FormState>(INITIAL_FORM);
   const [routineToDelete, setRoutineToDelete] = useState<Routine | null>(null);
+  const [mobileView, setMobileView] = useState<'list' | 'form'>('list');
 
   const fetchRoutines = async () => {
     try {
@@ -391,6 +392,7 @@ export function RoutinesTab() {
   const handleEdit = (rt: Routine) => {
     setFeedback(null);
     setEditingId(rt.id);
+    setMobileView('form');
     const days = (rt.days_of_week || '0,1,2,3,4,5,6')
       .split(',')
       .map((s) => Number(s.trim()))
@@ -416,6 +418,7 @@ export function RoutinesTab() {
     setEditingId(null);
     setFeedback(null);
     setFormData(INITIAL_FORM);
+    setMobileView('list');
   };
 
   const handleDelete = async (id: number) => {
@@ -503,6 +506,7 @@ export function RoutinesTab() {
         showNotice('success', 'Rotina criada com sucesso!');
       }
       setFormData(INITIAL_FORM);
+      setMobileView('list');
     } catch (e: any) {
       showNotice('error', e?.message || 'Não foi possível salvar a rotina. Tente novamente.');
     } finally {
@@ -574,26 +578,59 @@ export function RoutinesTab() {
         </ul>
       </Modal>
 
-      <div className="flex justify-end">
-        <StatusPulse label="Agendamento ativo" tone="success" />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex xl:hidden rounded-xl border border-white/10 bg-black/30 p-1 gap-1">
+          <button
+            type="button"
+            onClick={() => setMobileView('list')}
+            className={cn(
+              'rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
+              mobileView === 'list'
+                ? 'bg-brass-500/20 text-brass-300 border border-brass-400/25'
+                : 'text-[color:var(--text-secondary)]'
+            )}
+          >
+            Rotinas ({routines.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingId(null);
+              setFormData(INITIAL_FORM);
+              setMobileView('form');
+            }}
+            className={cn(
+              'rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
+              mobileView === 'form'
+                ? 'bg-brass-500/20 text-brass-300 border border-brass-400/25'
+                : 'text-[color:var(--text-secondary)]'
+            )}
+          >
+            {editingId ? 'Editando' : '+ Nova Rotina'}
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2 ml-auto">
+          <button onClick={() => setShowHelp(true)} className="alfredo-pill border-white/10 bg-white/[0.03] text-[color:var(--text-secondary)]">
+            <HelpCircle className="h-3.5 w-3.5" />
+            Ajuda
+          </button>
+          <StatusPulse label="Ativo" tone="success" />
+        </div>
       </div>
 
       <div className="grid gap-5 xl:grid-cols-[1.05fr_0.95fr]">
         {/* ── COLUNA ESQUERDA: LISTA DE ROTINAS ── */}
-        <div className="alfredo-card flex min-h-0 flex-col p-5 md:p-6">
-          <SectionHeading
-            eyebrow="Minhas rotinas"
-            title={`Rotinas (${routines.length})`}
-            subtitle="Edite, teste, pause ou pule apenas o disparo de hoje."
-            action={
-              <button onClick={() => setShowHelp(true)} className="alfredo-pill border-white/10 bg-white/[0.03] text-[color:var(--text-secondary)]">
-                <HelpCircle className="h-3.5 w-3.5" />
-                AJUDA
-              </button>
-            }
-          />
+        <div className={cn('alfredo-card min-h-0 flex-col p-4 md:p-6', mobileView === 'list' ? 'flex' : 'hidden xl:flex')}>
+          <div className="hidden xl:block">
+            <SectionHeading
+              eyebrow="Minhas rotinas"
+              title={`Rotinas (${routines.length})`}
+              subtitle="Edite, teste, pause ou pule apenas o disparo de hoje."
+            />
+          </div>
 
-          <div className="mt-5 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
+          <div className="xl:mt-5 flex min-h-0 flex-1 flex-col gap-3">
             {routines.length === 0 ? (
               <EmptyState
                 icon={Sparkles}
@@ -607,78 +644,78 @@ export function RoutinesTab() {
                 <div
                   key={rt.id}
                   className={cn(
-                    'alfredo-card p-4 transition-all',
+                    'alfredo-card p-4 transition-all flex flex-col gap-3',
                     !rt.is_active && 'opacity-55 grayscale',
                     editingId === rt.id && 'ring-1 ring-brass-400/60 bg-brass-500/[0.06]'
                   )}
                 >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-3">
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-brass-500/10 text-brass-300">
-                          {rt.trigger_type === 'sunset_offset' ? <Sunset className="h-5 w-5" /> : <Clock className="h-5 w-5" />}
-                        </div>
-                        <div className="min-w-0">
-                          <h3 className="truncate text-[15px] font-semibold text-[color:var(--text-primary)]">{rt.name}</h3>
-                          <p className="mt-0.5 text-[12px] text-[color:var(--text-secondary)]">
-                            {ROOM_LABELS[rt.room_id as keyof typeof ROOM_LABELS] || rt.room_id} ·{' '}
-                            {rt.trigger_type === 'sunset_offset' ? `Pôr do sol (${rt.trigger_value})` : rt.trigger_value}
-                            {formatRepeatBadge(rt.repeat_interval_minutes, rt.repeat_until)}
-                          </p>
-                        </div>
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex items-start gap-3 min-w-0 flex-1">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-brass-500/10 text-brass-300">
+                        {rt.trigger_type === 'sunset_offset' ? <Sunset className="h-5 w-5" /> : <Clock className="h-5 w-5" />}
                       </div>
-
-                      <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px]">
-                        <span className="rounded-lg border border-white/10 bg-white/[0.03] px-2 py-0.5 text-zinc-300">
-                          {formatDaysLabel(rt.days_of_week)}
-                        </span>
-                        {rt.next_run_label && (
-                          <span className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-emerald-300">
-                            Próximo: {rt.next_run_label}
-                          </span>
-                        )}
-                        {rt.skip_holidays && (
-                          <span className="inline-flex items-center gap-1 rounded-lg border border-sky-500/25 bg-sky-500/10 px-2 py-0.5 text-sky-300">
-                            <CalendarOff className="h-3 w-3" /> Sem feriados
-                          </span>
-                        )}
-                        {rt.is_skipped_today && (
-                          <span className="rounded-lg border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 font-semibold text-amber-300">
-                            Pulada hoje
-                          </span>
-                        )}
+                      <div className="min-w-0 flex-1">
+                        <h3 className="text-[15px] font-semibold leading-snug text-[color:var(--text-primary)]">{rt.name}</h3>
+                        <p className="mt-0.5 text-[12px] text-[color:var(--text-secondary)]">
+                          {ROOM_LABELS[rt.room_id as keyof typeof ROOM_LABELS] || rt.room_id} ·{' '}
+                          {rt.trigger_type === 'sunset_offset' ? `Pôr do sol (${rt.trigger_value})` : rt.trigger_value}
+                          {formatRepeatBadge(rt.repeat_interval_minutes, rt.repeat_until)}
+                        </p>
                       </div>
-
-                      <p className="mt-3 rounded-xl border border-white/5 bg-black/20 px-3.5 py-2.5 text-[12.5px] leading-relaxed text-brass-200/80 line-clamp-2">
-                        {summarizeRoutineActions(rt)}
-                      </p>
                     </div>
+                    <button onClick={() => handleToggle(rt.id)} className="shrink-0" title="Pausar/Ativar rotina">
+                      <StatusPulse label={rt.is_active ? 'Ativa' : 'Pausada'} tone={rt.is_active ? 'success' : 'warning'} />
+                    </button>
+                  </div>
 
-                    <div className="flex shrink-0 flex-col gap-1.5">
-                      <button onClick={() => handleToggle(rt.id)} className="w-full" title="Pausar/Ativar rotina">
-                        <StatusPulse label={rt.is_active ? 'Ativa' : 'Pausada'} tone={rt.is_active ? 'success' : 'warning'} />
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span className="rounded-lg border border-white/10 bg-white/[0.03] px-2 py-0.5 text-zinc-300">
+                      {formatDaysLabel(rt.days_of_week)}
+                    </span>
+                    {rt.next_run_label && (
+                      <span className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-emerald-300">
+                        Próximo: {rt.next_run_label}
+                      </span>
+                    )}
+                    {rt.skip_holidays && (
+                      <span className="inline-flex items-center gap-1 rounded-lg border border-sky-500/25 bg-sky-500/10 px-2 py-0.5 text-sky-300">
+                        <CalendarOff className="h-3 w-3" /> Sem feriados
+                      </span>
+                    )}
+                    {rt.is_skipped_today && (
+                      <span className="rounded-lg border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 font-semibold text-amber-300">
+                        Pulada hoje
+                      </span>
+                    )}
+                  </div>
+
+                  <p className="rounded-xl border border-white/5 bg-black/20 px-3.5 py-2.5 text-[12.5px] leading-relaxed text-brass-200/85 break-words">
+                    {summarizeRoutineActions(rt)}
+                  </p>
+
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        onClick={() => handleEdit(rt)}
+                        title="Editar rotina"
+                        className="alfredo-pill border-white/10 bg-white/[0.03] px-3 py-1.5 text-[11px] text-zinc-200 hover:border-brass-400/40 hover:text-brass-300"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        Editar
                       </button>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <button
-                          onClick={() => handleEdit(rt)}
-                          title="Editar rotina"
-                          className="alfredo-pill justify-center border-white/10 bg-white/[0.03] px-2.5 text-zinc-200 hover:border-brass-400/40 hover:text-brass-300"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          onClick={() => handleTest(rt.id)}
-                          title="Testar agora"
-                          className="alfredo-pill justify-center border-white/10 bg-white/[0.03] px-2.5 text-zinc-200 hover:border-emerald-400/40 hover:text-emerald-300"
-                        >
-                          <Play className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
+                      <button
+                        onClick={() => handleTest(rt.id)}
+                        title="Testar agora"
+                        className="alfredo-pill border-white/10 bg-white/[0.03] px-3 py-1.5 text-[11px] text-zinc-200 hover:border-emerald-400/40 hover:text-emerald-300"
+                      >
+                        <Play className="h-3.5 w-3.5" />
+                        Testar
+                      </button>
                       <button
                         onClick={() => handleSkipToday(rt.id)}
                         title={rt.is_skipped_today ? 'Desfazer pulo de hoje' : 'Pular somente hoje'}
                         className={cn(
-                          'alfredo-pill justify-center text-[11px] px-2.5',
+                          'alfredo-pill px-3 py-1.5 text-[11px]',
                           rt.is_skipped_today
                             ? 'border-amber-400/40 bg-amber-500/15 text-amber-200'
                             : 'border-white/10 bg-white/[0.03] text-zinc-300 hover:border-amber-400/40 hover:text-amber-300'
@@ -687,14 +724,15 @@ export function RoutinesTab() {
                         <SkipForward className="h-3.5 w-3.5" />
                         {rt.is_skipped_today ? 'Reativar hoje' : 'Pular hoje'}
                       </button>
-                      <button
-                        onClick={() => setRoutineToDelete(rt)}
-                        title="Excluir rotina"
-                        className="alfredo-pill justify-center border-rose-500/20 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
                     </div>
+                    <button
+                      onClick={() => setRoutineToDelete(rt)}
+                      title="Excluir rotina"
+                      aria-label={`Excluir rotina ${rt.name}`}
+                      className="rounded-xl border border-rose-500/20 bg-rose-500/10 p-2 text-rose-400 hover:bg-rose-500/20 shrink-0"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
                   </div>
                 </div>
               ))
@@ -703,7 +741,7 @@ export function RoutinesTab() {
         </div>
 
         {/* ── COLUNA DIREITA: CRIAR / EDITAR ROTINA ── */}
-        <div className="flex min-h-0 flex-col gap-5">
+        <div className={cn('min-h-0 flex-col gap-5', mobileView === 'form' ? 'flex' : 'hidden xl:flex')}>
           <div className="alfredo-card p-5 md:p-6">
             <div className="flex items-center justify-between gap-4">
               <div>

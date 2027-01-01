@@ -204,15 +204,39 @@ def get_forecast(db: Session = None) -> dict:
             daily_map[day]["humidity"].append(entry["humidity"])
             daily_map[day]["wind"].append(entry["wind_speed"])
 
+        def _code_priority(c: int) -> int:
+            if 200 <= c < 300:
+                return 5  # tempestade
+            if 500 <= c < 600:
+                return 4  # chuva
+            if 300 <= c < 400:
+                return 3  # garoa
+            if 600 <= c < 700:
+                return 3  # neve
+            if 801 <= c <= 804:
+                return 2  # nublado
+            if c == 800:
+                return 1  # céu limpo
+            return 2
+
         daily = []
         for day_key, data in daily_map.items():
+            max_pop = max(data["pops"])
+            codes = data["codes"]
+            descs = data["descs"]
+            severe_codes = [c for c in codes if _code_priority(c) >= 3]
+            if severe_codes and (max_pop >= 45 or len(severe_codes) >= 2):
+                chosen_code = max(severe_codes, key=lambda c: (_code_priority(c), codes.count(c)))
+            else:
+                chosen_code = max(set(codes), key=codes.count)
+            chosen_idx = codes.index(chosen_code) if chosen_code in codes else 0
             daily.append({
                 "date": day_key,
                 "max_temp": max(data["temps"]),
                 "min_temp": min(data["temps"]),
-                "weather_code": max(set(data["codes"]), key=data["codes"].count),
-                "description": max(set(data["descs"]), key=data["descs"].count),
-                "pop": max(data["pops"]),
+                "weather_code": chosen_code,
+                "description": descs[chosen_idx] if chosen_idx < len(descs) else max(set(descs), key=descs.count),
+                "pop": max_pop,
             })
 
         return {
