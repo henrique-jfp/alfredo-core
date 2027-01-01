@@ -4,6 +4,7 @@ import time as _time
 import logging
 import asyncio
 import random
+import edge_tts
 from typing import AsyncGenerator
 from sqlalchemy.orm import Session
 
