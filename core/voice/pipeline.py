@@ -119,22 +119,24 @@ async def _true_streaming_pipeline(
                 first_sentence_event.set()
             await sentence_queue.put(None)  # Sentinel: fim do stream
 
-    # ── Filler Watcher: máscara de latência para pesquisas/LLM lentos ─────────
+    # ── Filler Watcher: máscara de latência apenas para tools lentas (web_search) ─
     async def filler_watcher():
         try:
-            waiters = [asyncio.create_task(first_sentence_event.wait())]
-            if slow_tool_event is not None:
-                waiters.append(asyncio.create_task(slow_tool_event.wait()))
+            if slow_tool_event is None:
+                return
 
+            waiters = [
+                asyncio.create_task(first_sentence_event.wait()),
+                asyncio.create_task(slow_tool_event.wait()),
+            ]
             done, pending = await asyncio.wait(
                 waiters,
-                timeout=1.8,
                 return_when=asyncio.FIRST_COMPLETED,
             )
             for p in pending:
                 p.cancel()
 
-            if real_sentence_arrived:
+            if real_sentence_arrived or not slow_tool_event.is_set():
                 return
 
             phrases = ["Deixa eu ver.", "Um instante."]

@@ -1051,18 +1051,21 @@ def audio_callback(indata, frames, time_info, status) -> None:
 
 def _is_emergency_stop(candidate_text: str) -> bool:
     """
-    FIX: antes usava "in" (substring), o que disparava com QUALQUER frase
-    contendo "para" no meio (ex: "isso é para você", "parabéns") — palavras
-    comuníssimas em português. Agora exige que o texto reconhecido seja
-    CURTO (o usuário disse só o comando) e que a palavra apareça inteira.
+    Evita falsos positivos como "como faço para" (onde "para" é preposição):
+    exige frase exata em EMERGENCY_PHRASES, ou comando isolado de 1 palavra
+    (ou wake word + comando de emergência, ex: "alexa para").
     """
-    trimmed = candidate_text.strip()
+    trimmed = candidate_text.strip().lower()
     words = trimmed.split()
     if not words or len(words) > 3:
         return False
     if trimmed in EMERGENCY_PHRASES:
         return True
-    return any(w in EMERGENCY_SINGLE_WORDS for w in words)
+    if len(words) == 1:
+        return words[0] in EMERGENCY_SINGLE_WORDS
+    if len(words) == 2 and words[0] in {"alexa", "alex", "alfredo"}:
+        return words[1] in EMERGENCY_SINGLE_WORDS
+    return False
 
 
 def _audio_callback_impl(indata, frames, time_info, status) -> None:

@@ -1544,10 +1544,20 @@ class AgentRouter:
         
         session_active = False
         if db and room_id:
+            from datetime import datetime, timedelta, timezone
             from core.brain.memory import models
             session = db.query(models.SessionState).filter(models.SessionState.room_id == room_id).first()
             if session:
-                session_active = True
+                is_paused_book = (
+                    session.skill_name == "manage_book_reading"
+                    and '"paused"' in (session.state_data or "")
+                )
+                updated = session.updated_at
+                if updated and updated.tzinfo is None:
+                    updated = updated.replace(tzinfo=timezone.utc)
+                is_expired = bool(updated and (datetime.now(timezone.utc) - updated) > timedelta(minutes=15))
+                if not is_paused_book and not is_expired:
+                    session_active = True
                 
         if not session_active:
             match = self.semantic_router.match(text)
