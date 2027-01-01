@@ -76,7 +76,7 @@ const STATE_META: Record<
 
 const SIZE_CLASSES = {
   sm: 'h-32 w-24',
-  md: 'h-[140px] w-full max-w-[124px] sm:h-44 sm:max-w-[144px] md:h-52 md:max-w-[168px]',
+  md: 'h-[176px] w-full md:h-44 md:w-36',
   lg: 'h-56 w-44',
 };
 
@@ -136,9 +136,9 @@ export const AlfredoHologram = React.memo(function AlfredoHologram({
 
       <div
         className={cn(
-          'relative flex items-end justify-center overflow-hidden rounded-2xl',
+          'relative flex items-end justify-center overflow-hidden',
           isResponsiveBust
-            ? 'order-1 md:order-2 h-24 w-24 md:h-48 md:w-36'
+            ? 'order-1 md:order-2 h-24 w-24 md:h-44 md:w-36'
             : isBustOnly
             ? 'order-1 h-24 w-24'
             : SIZE_CLASSES[size]
