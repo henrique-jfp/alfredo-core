@@ -385,9 +385,9 @@ export function OverviewTab() {
     <div ref={ref} className="space-y-4 md:space-y-5 pb-32 md:pb-10">
       {/* 1. UNIFIED HERO HEADER */}
       <section className="alfredo-card p-4 md:p-6">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 md:gap-4">
           <div className="flex-1 min-w-0">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 pr-11 md:pr-0">
               <LiveClock />
 
               {weather ? (
@@ -446,8 +446,8 @@ export function OverviewTab() {
           </div>
 
           {/* Palco do Holograma do Alfredo */}
-          <div className="flex items-center justify-center rounded-2xl border border-white/[0.06] bg-black/30 px-4 py-2.5 shrink-0">
-            <AlfredoHologram state={alfredoState} audioLevel={audioLevel} size="md" />
+          <div className="flex items-center justify-center rounded-2xl border border-white/[0.06] bg-black/30 px-3 py-1.5 md:px-4 md:py-2.5 shrink-0">
+            <AlfredoHologram state={alfredoState} audioLevel={audioLevel} size="md" variant="responsive" />
           </div>
         </div>
 

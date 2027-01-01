@@ -8,6 +8,7 @@ interface AlfredoHologramProps {
   state: AlfredoState;
   audioLevel?: number;
   size?: 'sm' | 'md' | 'lg';
+  variant?: 'full' | 'bust' | 'responsive';
   showBadge?: boolean;
   className?: string;
 }
@@ -83,6 +84,7 @@ export const AlfredoHologram = React.memo(function AlfredoHologram({
   state,
   audioLevel = 0,
   size = 'md',
+  variant = 'full',
   showBadge = true,
   className,
 }: AlfredoHologramProps) {
@@ -104,13 +106,26 @@ export const AlfredoHologram = React.memo(function AlfredoHologram({
 
   const voiceBoost = state === 'listening' || state === 'speaking' ? Math.min(1, Math.max(0, audioLevel)) : 0;
   const glowOpacity = 0.22 + voiceBoost * 0.28;
+  const isResponsiveBust = variant === 'responsive';
+  const isBustOnly = variant === 'bust';
 
   return (
-    <div className={cn('relative flex flex-col items-center select-none', className)}>
+    <div
+      className={cn(
+        'relative flex items-center select-none',
+        isResponsiveBust
+          ? 'flex-row gap-3.5 md:flex-col md:gap-0'
+          : isBustOnly
+          ? 'flex-row gap-3'
+          : 'flex-col',
+        className
+      )}
+    >
       {showBadge && (
         <div
           className={cn(
-            'mb-1.5 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] transition-colors duration-300',
+            'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] transition-colors duration-300',
+            isResponsiveBust ? 'order-2 md:order-1 md:mb-1.5' : isBustOnly ? 'order-2' : 'mb-1.5',
             meta.badgeCls
           )}
         >
@@ -119,7 +134,16 @@ export const AlfredoHologram = React.memo(function AlfredoHologram({
         </div>
       )}
 
-      <div className={cn('relative flex items-end justify-center overflow-hidden rounded-2xl', SIZE_CLASSES[size])}>
+      <div
+        className={cn(
+          'relative flex items-end justify-center overflow-hidden rounded-2xl',
+          isResponsiveBust
+            ? 'order-1 md:order-2 h-24 w-24 md:h-48 md:w-36'
+            : isBustOnly
+            ? 'order-1 h-24 w-24'
+            : SIZE_CLASSES[size]
+        )}
+      >
         {/* Aura holográfica de fundo */}
         <div
           className="pointer-events-none absolute inset-0 transition-all duration-500"
@@ -128,10 +152,14 @@ export const AlfredoHologram = React.memo(function AlfredoHologram({
           }}
         />
 
-        {/* Plataforma giratória SVG na base dos pés */}
+        {/* Plataforma giratória SVG na base dos pés (apenas corpo inteiro) */}
+        {!isBustOnly && (
         <svg
           viewBox="0 0 120 34"
-          className="pointer-events-none absolute bottom-0 left-1/2 -translate-x-1/2 w-[92%] h-7 opacity-85"
+          className={cn(
+            'pointer-events-none absolute bottom-0 left-1/2 -translate-x-1/2 w-[92%] h-7 opacity-85',
+            isResponsiveBust && 'hidden md:block'
+          )}
           aria-hidden="true"
         >
           <ellipse
@@ -173,6 +201,7 @@ export const AlfredoHologram = React.memo(function AlfredoHologram({
             />
           </ellipse>
         </svg>
+        )}
 
         {/* Ondas sonoras SVG ao redor da cabeça (Ouvindo / Falando) */}
         {(state === 'listening' || state === 'speaking') && (
@@ -240,11 +269,24 @@ export const AlfredoHologram = React.memo(function AlfredoHologram({
             exit={{ opacity: 0 }}
             transition={{ duration: 0.28, ease: 'easeOut' }}
             className={cn(
-              'pointer-events-none relative z-10 h-full w-full object-contain mix-blend-screen',
+              'pointer-events-none relative z-10 h-full w-full mix-blend-screen',
+              isResponsiveBust
+                ? 'object-cover object-[50%_12%] scale-[1.35] md:object-contain md:object-center md:scale-100'
+                : isBustOnly
+                ? 'object-cover object-[50%_12%] scale-[1.35]'
+                : 'object-contain',
               state === 'error' ? 'holo-glitch' : 'holo-breathe'
             )}
             style={{
               filter: `brightness(${1 + voiceBoost * 0.22}) drop-shadow(0 0 12px rgba(${meta.rgb}, 0.35))`,
+              maskImage: isBustOnly
+                ? 'linear-gradient(to bottom, black 62%, transparent 100%)'
+                : isResponsiveBust
+                ? undefined
+                : undefined,
+              WebkitMaskImage: isBustOnly
+                ? 'linear-gradient(to bottom, black 62%, transparent 100%)'
+                : undefined,
             }}
           />
         </AnimatePresence>
