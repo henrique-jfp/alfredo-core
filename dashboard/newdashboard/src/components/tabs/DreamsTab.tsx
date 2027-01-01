@@ -4,6 +4,7 @@ import { api } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import { EmptyState, SectionHeading, StatusPulse } from '../ui/DashboardPrimitives';
 import { Modal } from '../ui/Modal';
+import { useToast } from '../Toast';
 import { DREAM_THEME_GROUPS } from '../../types';
 
 interface Dream {
@@ -15,6 +16,7 @@ interface Dream {
 }
 
 export function DreamsTab() {
+  const { toast } = useToast();
   const [dreams, setDreams] = useState<Dream[]>([]);
   const [wordFreq, setWordFreq] = useState<Record<string, number>>({});
   const [filter, setFilter] = useState<string>('Todos');
@@ -42,9 +44,11 @@ export function DreamsTab() {
       await api.createDream(newDreamText);
       setNewDreamText('');
       setIsModalOpen(false);
+      toast('success', 'Sonho registrado e analisado');
       fetchDreams();
     } catch (e) {
       console.error(e);
+      toast('error', 'Erro ao registrar sonho');
     } finally {
       setIsSubmitting(false);
     }
@@ -84,19 +88,14 @@ export function DreamsTab() {
 
   return (
     <div className="flex flex-col gap-4 md:gap-5 pb-28 md:pb-10">
-      <div className="alfredo-card relative overflow-hidden p-5 md:p-6">
-        <div className="absolute right-0 top-0 h-56 w-56 translate-x-1/3 -translate-y-1/3 rounded-full bg-brass-500/10 blur-[80px]" />
-        <div className="relative z-10 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-          <div>
-            <div className="alfredo-section-label">Diário onírico</div>
-            <h1 className="mt-2 text-[28px] font-semibold tracking-tight text-[color:var(--text-primary)] md:text-[32px]">Diário de Sonhos</h1>
-            <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-[color:var(--text-secondary)]">
-              A tela deixa de parecer vazia e passa a se comportar como um lugar de descoberta, mesmo antes dos dados aparecerem.
-            </p>
-          </div>
+      <div className="alfredo-card relative overflow-hidden p-4 md:p-5">
+        <div className="relative z-10 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-[13px] leading-relaxed text-[color:var(--text-secondary)]">
+            Registre seus sonhos ao acordar para acompanhar interpretações e temas recorrentes.
+          </p>
           <button
             onClick={() => setIsModalOpen(true)}
-            className="alfredo-pill border-brass-500/25 bg-brass-500 text-[color:var(--bg-base)] shadow-[0_0_24px_rgba(212,162,78,0.18)]"
+            className="alfredo-pill shrink-0 border-brass-500/25 bg-brass-500 text-[color:var(--bg-base)] shadow-[0_0_24px_rgba(212,162,78,0.18)]"
           >
             <Plus className="h-4 w-4" />
             Novo sonho
@@ -109,7 +108,7 @@ export function DreamsTab() {
           <SectionHeading
             eyebrow="Nuvem"
             title="Temas recorrentes"
-            subtitle="A nuvem recebe personalidade visual com a mesma seriedade que as telas de dados."
+            subtitle="Clique em um tema para filtrar as interpretações ao lado."
             action={<StatusPulse label={`${cloudWords.length} temas`} tone="brass" />}
           />
 
@@ -176,7 +175,7 @@ export function DreamsTab() {
           <SectionHeading
             eyebrow="Linha do tempo"
             title="Interpretações"
-            subtitle="Os estados vazios agora falam com a voz do produto."
+            subtitle="Histórico cronológico com análise simbólica e relato original."
           />
 
           {allThemes.length > 0 && (

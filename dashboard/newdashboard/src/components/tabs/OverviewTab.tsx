@@ -416,7 +416,7 @@ export function OverviewTab() {
         {timers.length > 0 && (
           <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
             {timers.slice(0, 2).map((t) => (
-              <TimerPill key={t.id} timer={t} onDelete={setConfirmDeleteTimer} />
+              <TimerPill key={t.id} timer={t} onDelete={setConfirmDeleteTimer} onSnooze={snoozeTimer} />
             ))}
           </div>
         )}

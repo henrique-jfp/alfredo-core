@@ -208,12 +208,9 @@ function SatellitesTabContent() {
   if (isLoading) {
     return (
       <div className="flex flex-col gap-4 md:gap-5 pb-28 md:pb-10">
-        <SectionHeading
-          eyebrow="Alfredo"
-          title="Controle de Frota"
-          subtitle="Carregando a telemetria dos satélites e o painel técnico."
-          action={<StatusPulse label="Conectando" tone="warning" />}
-        />
+        <div className="flex justify-end">
+          <StatusPulse label="Conectando" tone="warning" />
+        </div>
         <div className="grid gap-5 xl:grid-cols-[0.95fr_1.05fr]">
           <div className="alfredo-card flex min-h-[540px] flex-col gap-4 p-6">
             <SkeletonBlock className="h-4 w-40 rounded-full" />
@@ -238,12 +235,9 @@ function SatellitesTabContent() {
 
   return (
     <div className="flex flex-col gap-4 md:gap-5 pb-28 md:pb-10">
-      <SectionHeading
-        eyebrow="Alfredo"
-        title="Controle de Frota"
-        subtitle="A interface técnica agora ocupa o espaço com mais intenção e menos ruído."
-        action={<StatusPulse label={isConnected ? 'WS conectado' : 'WS offline'} tone={isConnected ? 'success' : 'danger'} />}
-      />
+      <div className="flex justify-end">
+        <StatusPulse label={isConnected ? 'WS conectado' : 'WS offline'} tone={isConnected ? 'success' : 'danger'} />
+      </div>
 
       <div className="grid gap-5 xl:grid-cols-[0.95fr_1.05fr]">
         <aside className="alfredo-card flex min-h-0 flex-col gap-5 p-6">

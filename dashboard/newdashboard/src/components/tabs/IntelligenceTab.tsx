@@ -3,9 +3,12 @@ import { api } from '../../lib/api';
 import { Activity, Brain, Server, ShieldAlert, Zap, Clock, DollarSign, Cpu, Trash2, Edit3, Save, X, Sparkles } from 'lucide-react';
 import { Memory, AIMetrics } from '../../types';
 import { EmptyState, MetricCard, SectionHeading, StatusPulse, SkeletonBlock, SkeletonKpiGrid } from '../ui/DashboardPrimitives';
+import { ConfirmModal } from '../ui/Modal';
+import { useToast } from '../Toast';
 import { cn } from '../../lib/utils';
 
 export function IntelligenceTab() {
+  const { toast } = useToast();
   const [memories, setMemories] = useState<Memory[]>([]);
   const [metrics, setMetrics] = useState<AIMetrics | null>(null);
   const [newFact, setNewFact] = useState('');
@@ -13,6 +16,7 @@ export function IntelligenceTab() {
   const [editingFactText, setEditingFactText] = useState('');
   const [loadingMemories, setLoadingMemories] = useState(true);
   const [loadingMetrics, setLoadingMetrics] = useState(true);
+  const [memoryToDelete, setMemoryToDelete] = useState<Memory | null>(null);
 
   const fetchAll = async () => {
     // Parallelize both fetches instead of sequential
@@ -49,13 +53,13 @@ export function IntelligenceTab() {
   }, []);
 
   const handleDelete = async (id: number) => {
-    const confirmed = window.confirm('Tem certeza que deseja excluir esta memória?');
-    if (!confirmed) return;
     try {
       await api.deleteMemory(id);
       setMemories(memories.filter((m) => m.id !== id));
+      toast('success', 'Memória excluída');
     } catch (e) {
       console.error('Failed to delete memory', e);
+      toast('error', 'Erro ao excluir memória');
     }
   };
 
@@ -63,10 +67,12 @@ export function IntelligenceTab() {
     if (!newFact.trim()) return;
     try {
       await api.createMemory({ fact: newFact });
+      toast('success', 'Fato salvo na memória');
       fetchAll();
       setNewFact('');
     } catch (e) {
       console.error('Failed to create memory', e);
+      toast('error', 'Erro ao adicionar memória');
     }
   };
 
@@ -76,9 +82,11 @@ export function IntelligenceTab() {
       await api.updateMemory(id, editingFactText);
       setEditingMemoryId(null);
       setEditingFactText('');
+      toast('success', 'Memória atualizada');
       fetchAll();
     } catch (error) {
       console.error(error);
+      toast('error', 'Erro ao atualizar memória');
     }
   };
 
@@ -94,12 +102,9 @@ export function IntelligenceTab() {
 
   return (
     <div className="flex flex-col gap-4 md:gap-5 pb-28 md:pb-10">
-      <SectionHeading
-        eyebrow="Cérebro"
-        title="Inteligência"
-        subtitle="A tela virou um showcase técnico com números grandes, leitura rápida e memória editável."
-        action={<StatusPulse label="APIs monitoradas" tone="success" />}
-      />
+      <div className="flex justify-end">
+        <StatusPulse label="APIs monitoradas" tone="success" />
+      </div>
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <MetricCard icon={Zap} label="Requisições" value={metrics?.global_requests || 0} detail={metrics?.model || 'Global'} tone="brass" sparkline={sparkline} />
@@ -113,7 +118,7 @@ export function IntelligenceTab() {
           <SectionHeading
             eyebrow="Telemetria"
             title="Modelos e uso por chave"
-            subtitle="Barras proporcionais substituem a tabela plana e aceleram a leitura."
+            subtitle="Distribuição de requisições e tokens por provedor."
           />
 
           <div className="mt-5 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
@@ -157,7 +162,7 @@ export function IntelligenceTab() {
           <SectionHeading
             eyebrow="Memória"
             title="Longo prazo"
-            subtitle="Cada memória agora ocupa o espaço como um card editável e não como uma lista comprimida."
+            subtitle="Fatos persistentes que o Alfredo lembra sobre você e a casa."
             action={<StatusPulse label={`${memories.length} fatos`} tone="warning" />}
           />
 
@@ -219,7 +224,7 @@ export function IntelligenceTab() {
                     </div>
                     <div className="flex shrink-0 flex-col gap-2">
                       <button
-                        onClick={() => handleDelete(mem.id)}
+                        onClick={() => setMemoryToDelete(mem)}
                         className="alfredo-pill border-rose-500/20 bg-rose-500/10 text-rose-400"
                         title="Excluir"
                         aria-label={`Excluir memória #${mem.id}`}
@@ -260,6 +265,15 @@ export function IntelligenceTab() {
           </div>
         </div>
       </div>
+
+      <ConfirmModal
+        open={!!memoryToDelete}
+        onClose={() => setMemoryToDelete(null)}
+        onConfirm={() => memoryToDelete && handleDelete(memoryToDelete.id)}
+        title="Excluir memória?"
+        description={`Tem certeza que deseja excluir o fato "${memoryToDelete?.fact || ''}"?`}
+        confirmLabel="Excluir"
+      />
     </div>
   );
 }

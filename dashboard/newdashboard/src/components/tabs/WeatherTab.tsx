@@ -541,24 +541,18 @@ export function WeatherTab() {
     'from-sky-500/20 via-blue-600/10 to-slate-900';
 
   return (
-    <div className="h-full overflow-y-auto overflow-x-hidden pb-6 pr-1">
+    <div className="h-full overflow-y-auto overflow-x-hidden pb-28 md:pb-10 pr-1">
       <div className="flex flex-col gap-5">
 
-        {/* ── Header ── */}
-        <div className="flex items-center justify-between flex-wrap gap-3">
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight text-[color:var(--text-primary)]">Clima</h1>
-            <p className="text-sm text-[color:var(--text-secondary)] mt-0.5">Condições atuais e previsão estendida.</p>
-          </div>
-          <div className="flex items-center gap-3">
-            <StatusPulse label="Ao vivo" tone="success" />
-            <button
-              onClick={() => setUnit(unit === 'C' ? 'F' : 'C')}
-              className="alfredo-pill border-white/10 bg-white/[0.03] text-[color:var(--text-secondary)] hover:bg-white/[0.06]"
-            >
-              °{unit === 'C' ? 'F' : 'C'}
-            </button>
-          </div>
+        {/* ── Status & Unit Bar ── */}
+        <div className="flex items-center justify-end gap-3">
+          <StatusPulse label="Ao vivo" tone="success" />
+          <button
+            onClick={() => setUnit(unit === 'C' ? 'F' : 'C')}
+            className="alfredo-pill border-white/10 bg-white/[0.03] text-[color:var(--text-secondary)] hover:bg-white/[0.06]"
+          >
+            °{unit === 'C' ? 'F' : 'C'}
+          </button>
         </div>
 
         {alerts?.length > 0 && <AlertBanner alerts={alerts} />}
@@ -648,7 +642,7 @@ export function WeatherTab() {
                 key={i}
                 className="grid grid-cols-[5rem_3rem_1fr_3rem_5rem] md:grid-cols-[6rem_3rem_1fr_3rem_6rem] items-center gap-2 rounded-xl border border-white/5 bg-white/[0.015] px-3 py-2.5 hover:bg-white/[0.03] transition-colors"
               >
-                <span className="text-[13px] font-semibold text-[color:var(--text-primary)]]">{dayLabel(d.date)}</span>
+                <span className="text-[13px] font-semibold text-[color:var(--text-primary)]">{dayLabel(d.date)}</span>
                 <WeatherIconByCode code={d.weather_code} size="sm" />
                 <span className="text-[12px] text-[color:var(--text-secondary)] truncate px-1 capitalize">{d.description}</span>
                 {d.pop > 0 ? (

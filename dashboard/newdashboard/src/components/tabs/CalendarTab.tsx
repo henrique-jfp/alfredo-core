@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { api } from '../../lib/api';
 import { CalendarEvent } from '../../types';
-import { EmptyState, SectionHeading } from '../ui/DashboardPrimitives';
+import { ConfirmModal } from '../ui/Modal';
+import { useToast } from '../Toast';
 import { CalendarDays, ChevronLeft, ChevronRight, Clock, Plus, X, Trash2, Link } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
@@ -39,6 +40,7 @@ function getMonthGrid(date: Date): { date: Date; isCurrentMonth: boolean }[] {
 }
 
 export function CalendarTab() {
+  const { toast } = useToast();
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [viewDate, setViewDate] = useState(new Date());
@@ -46,6 +48,7 @@ export function CalendarTab() {
   const [showCreate, setShowCreate] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newTime, setNewTime] = useState('12:00');
+  const [eventToDelete, setEventToDelete] = useState<CalendarEvent | null>(null);
 
   const monthStart = getMonthStart(viewDate);
   const monthEnd = getMonthEnd(viewDate);
@@ -94,20 +97,22 @@ export function CalendarTab() {
       });
       setNewTitle('');
       setShowCreate(false);
+      toast('success', 'Evento criado');
       fetchEvents();
     } catch (e) {
       console.error('Failed to create event', e);
+      toast('error', 'Erro ao criar evento');
     }
   };
 
   const handleDeleteEvent = async (id: number) => {
-    const confirmed = window.confirm('Tem certeza que deseja excluir este evento?');
-    if (!confirmed) return;
     try {
       await api.deleteEvent(id);
+      toast('success', 'Evento excluído');
       fetchEvents();
     } catch (e) {
       console.error('Failed to delete event', e);
+      toast('error', 'Erro ao excluir evento');
     }
   };
 
@@ -116,28 +121,22 @@ export function CalendarTab() {
 
   return (
     <div className="flex flex-col gap-4 md:gap-5 pb-28 md:pb-10">
-      <SectionHeading
-        eyebrow="Calendário"
-        title={`${MONTHS[viewDate.getMonth()]} ${viewDate.getFullYear()}`}
-        subtitle="Compromissos e eventos organizados por mês."
-        action={
-          <button onClick={goToday} className="alfredo-pill border-brass-500/25 bg-brass-500/10 text-brass-300 text-xs px-3">
-            Hoje
-          </button>
-        }
-      />
-
       <div className="grid gap-5 xl:grid-cols-[1fr_380px]">
         <div className="alfredo-card p-4 md:p-6">
-          <div className="flex items-center justify-between mb-5">
-            <button onClick={goPrev} className="alfredo-pill border-white/10 bg-white/[0.03] text-[color:var(--text-secondary)] p-2" aria-label="Mês anterior">
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <span className="text-sm font-semibold text-[color:var(--text-primary)]">
+          <div className="flex items-center justify-between gap-2 mb-5">
+            <div className="flex items-center gap-2">
+              <button onClick={goPrev} className="alfredo-pill border-white/10 bg-white/[0.03] text-[color:var(--text-secondary)] p-2" aria-label="Mês anterior">
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <button onClick={goNext} className="alfredo-pill border-white/10 bg-white/[0.03] text-[color:var(--text-secondary)] p-2" aria-label="Próximo mês">
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+            <span className="text-sm md:text-base font-semibold text-[color:var(--text-primary)]">
               {MONTHS[viewDate.getMonth()]} {viewDate.getFullYear()}
             </span>
-            <button onClick={goNext} className="alfredo-pill border-white/10 bg-white/[0.03] text-[color:var(--text-secondary)] p-2" aria-label="Próximo mês">
-              <ChevronRight className="h-4 w-4" />
+            <button onClick={goToday} className="alfredo-pill border-brass-500/25 bg-brass-500/10 text-brass-300 text-xs px-3">
+              Hoje
             </button>
           </div>
 
@@ -255,8 +254,9 @@ export function CalendarTab() {
                       </div>
                     </div>
                     <button
-                      onClick={() => handleDeleteEvent(ev.id)}
-                      className="shrink-0 text-[color:var(--text-tertiary)] hover:text-rose-400 opacity-0 group-hover:opacity-100 transition-all"
+                      onClick={() => setEventToDelete(ev)}
+                      className="shrink-0 rounded-lg p-1.5 text-[color:var(--text-tertiary)] hover:text-rose-400 md:opacity-0 md:group-hover:opacity-100 transition-all"
+                      aria-label={`Excluir evento ${ev.title}`}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -267,6 +267,15 @@ export function CalendarTab() {
           </div>
         </div>
       </div>
+
+      <ConfirmModal
+        open={!!eventToDelete}
+        onClose={() => setEventToDelete(null)}
+        onConfirm={() => eventToDelete && handleDeleteEvent(eventToDelete.id)}
+        title="Excluir evento?"
+        description={`Tem certeza que deseja excluir "${eventToDelete?.title || 'este evento'}"?`}
+        confirmLabel="Excluir"
+      />
     </div>
   );
 }

@@ -89,7 +89,7 @@ export function TVIntegrationCard() {
           <SkeletonBlock className="h-3 w-full rounded-full" />
           <SkeletonBlock className="h-3 w-5/6 rounded-full" />
         </div>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <SkeletonBlock className="h-12 rounded-xl" />
           <SkeletonBlock className="h-12 rounded-xl" />
         </div>
@@ -130,7 +130,7 @@ export function TVIntegrationCard() {
       </p>
 
       <div className="mt-2 flex flex-col gap-3">
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="alfredo-section-label">IP Address</label>
             <input

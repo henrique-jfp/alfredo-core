@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { Routine, DEFAULT_ROOM, ROOM_LABELS, ROOM_IDS, RoomId } from '../../types';
 import { EmptyState, SectionHeading, StatusPulse } from '../ui/DashboardPrimitives';
-import { Modal } from '../ui/Modal';
+import { Modal, ConfirmModal } from '../ui/Modal';
 import { cn } from '../../lib/utils';
 
 const DAYS = [
@@ -358,6 +358,7 @@ export function RoutinesTab() {
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
   const [formData, setFormData] = useState<FormState>(INITIAL_FORM);
+  const [routineToDelete, setRoutineToDelete] = useState<Routine | null>(null);
 
   const fetchRoutines = async () => {
     try {
@@ -418,11 +419,11 @@ export function RoutinesTab() {
   };
 
   const handleDelete = async (id: number) => {
-    if (!window.confirm('Tem certeza que deseja excluir esta rotina?')) return;
     try {
       await api.deleteRoutine(id);
       setRoutines((prev) => prev.filter((r) => r.id !== id));
       if (editingId === id) handleCancelEdit();
+      showNotice('success', 'Rotina excluída.');
     } catch (e: any) {
       showNotice('error', e?.message || 'Erro ao excluir rotina.');
     }
@@ -573,12 +574,9 @@ export function RoutinesTab() {
         </ul>
       </Modal>
 
-      <SectionHeading
-        eyebrow="Automação"
-        title="Construtor de Rotinas"
-        subtitle="Combine gatilhos e blocos independentes para automatizar casa, avisos, WhatsApp e listas."
-        action={<StatusPulse label="Agendamento ativo" tone="success" />}
-      />
+      <div className="flex justify-end">
+        <StatusPulse label="Agendamento ativo" tone="success" />
+      </div>
 
       <div className="grid gap-5 xl:grid-cols-[1.05fr_0.95fr]">
         {/* ── COLUNA ESQUERDA: LISTA DE ROTINAS ── */}
@@ -690,7 +688,7 @@ export function RoutinesTab() {
                         {rt.is_skipped_today ? 'Reativar hoje' : 'Pular hoje'}
                       </button>
                       <button
-                        onClick={() => handleDelete(rt.id)}
+                        onClick={() => setRoutineToDelete(rt)}
                         title="Excluir rotina"
                         className="alfredo-pill justify-center border-rose-500/20 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20"
                       >
@@ -1299,6 +1297,15 @@ export function RoutinesTab() {
           </div>
         </div>
       </div>
+
+      <ConfirmModal
+        open={!!routineToDelete}
+        onClose={() => setRoutineToDelete(null)}
+        onConfirm={() => routineToDelete && handleDelete(routineToDelete.id)}
+        title="Excluir rotina?"
+        description={`Tem certeza que deseja excluir a rotina "${routineToDelete?.name || ''}"?`}
+        confirmLabel="Excluir"
+      />
     </div>
   );
 }

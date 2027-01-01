@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import { ConfirmModal } from '../ui/Modal';
 import {
   Users,
   QrCode,
@@ -57,6 +58,8 @@ export function ResidentsTab() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [canCommand, setCanCommand] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
+  const [residentToDelete, setResidentToDelete] = useState<Resident | null>(null);
 
   const showMsg = (type: 'ok' | 'err', msg: string) => {
     setFeedback({ type, msg });
@@ -117,7 +120,6 @@ export function ResidentsTab() {
   };
 
   const handleLogout = async () => {
-    if (!confirm('Desconectar o número atual da instância exclusiva do Alfredo?')) return;
     try {
       await fetch('/api/whatsapp/instance/logout', { method: 'POST' });
       setQrCode(null);
@@ -173,7 +175,6 @@ export function ResidentsTab() {
   };
 
   const handleDelete = async (res: Resident) => {
-    if (!confirm(`Remover ${res.name} dos moradores?`)) return;
     try {
       await fetch(`/api/whatsapp/residents/${res.id}`, { method: 'DELETE' });
       fetchResidents();
@@ -256,7 +257,7 @@ export function ResidentsTab() {
               </button>
             ) : (
               <button
-                onClick={handleLogout}
+                onClick={() => setConfirmLogoutOpen(true)}
                 className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
               >
                 <LogOut className="h-4 w-4" />
@@ -418,7 +419,7 @@ export function ResidentsTab() {
                 </button>
 
                 <button
-                  onClick={() => handleDelete(res)}
+                  onClick={() => setResidentToDelete(res)}
                   className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
                   title="Remover morador"
                 >
@@ -433,6 +434,24 @@ export function ResidentsTab() {
           )}
         </div>
       </div>
+
+      <ConfirmModal
+        open={confirmLogoutOpen}
+        onClose={() => setConfirmLogoutOpen(false)}
+        onConfirm={handleLogout}
+        title="Desconectar WhatsApp?"
+        description="Deseja desconectar o número atual da instância exclusiva do Alfredo?"
+        confirmLabel="Desconectar"
+      />
+
+      <ConfirmModal
+        open={!!residentToDelete}
+        onClose={() => setResidentToDelete(null)}
+        onConfirm={() => residentToDelete && handleDelete(residentToDelete)}
+        title="Remover morador?"
+        description={`Remover ${residentToDelete?.name || 'este morador'} da lista de moradores?`}
+        confirmLabel="Remover"
+      />
     </div>
   );
 }

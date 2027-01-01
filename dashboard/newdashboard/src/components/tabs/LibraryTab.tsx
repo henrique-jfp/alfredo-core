@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { api } from '../../lib/api';
 import { Book, BookDetail, BookChapter, ROOM_IDS, ROOM_LABELS, RoomId } from '../../types';
-import { SectionHeading, EmptyState, SkeletonBlock } from '../ui/DashboardPrimitives';
-import { Modal } from '../ui/Modal';
+import { EmptyState, SkeletonBlock } from '../ui/DashboardPrimitives';
+import { Modal, ConfirmModal } from '../ui/Modal';
+import { useToast } from '../Toast';
 import { cn } from '../../lib/utils';
 import {
   BookOpen, Upload, Play, Pause, Square, Trash2, Search, ChevronRight,
@@ -11,6 +12,7 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 
 export function LibraryTab() {
+  const { toast } = useToast();
   const [books, setBooks] = useState<Book[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -19,6 +21,7 @@ export function LibraryTab() {
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
   const [selectedRoomId, setSelectedRoomId] = useState<string>(ROOM_IDS.LIVING);
   const [isDeleting, setIsDeleting] = useState<number | null>(null);
+  const [bookToDelete, setBookToDelete] = useState<BookDetail | null>(null);
   const [voices, setVoices] = useState<{id: string, name: string}[]>([]);
   const [currentChapterIndex, setCurrentChapterIndex] = useState<number>(0);
   const [isProcessingAudio, setIsProcessingAudio] = useState(false);
@@ -70,9 +73,11 @@ export function LibraryTab() {
     setIsUploading(true);
     try {
       await api.uploadBook(file);
+      toast('success', 'Livro adicionado', file.name);
       await fetchBooks(searchQuery);
     } catch (error) {
       console.error('Failed to upload book', error);
+      toast('error', 'Falha ao enviar livro');
     } finally {
       setIsUploading(false);
       if (fileInputRef.current) {
@@ -82,16 +87,17 @@ export function LibraryTab() {
   };
 
   const handleDelete = async (id: number) => {
-    if (!window.confirm('Tem certeza que deseja excluir este livro?')) return;
     setIsDeleting(id);
     try {
       await api.deleteBook(id);
       if (selectedBook?.id === id) {
         setSelectedBook(null);
       }
+      toast('success', 'Livro excluído');
       await fetchBooks(searchQuery);
     } catch (e) {
       console.error('Failed to delete book', e);
+      toast('error', 'Erro ao excluir livro');
     } finally {
       setIsDeleting(null);
     }
@@ -195,54 +201,44 @@ export function LibraryTab() {
     <div className="flex flex-col gap-4 md:gap-5 pb-28 md:pb-10">
       <audio ref={audioRef} className="hidden" controls={false} onCanPlay={handleAudioCanPlay} onError={handleAudioError} onEnded={handleAudioEnded} />
       {/* Header Zone */}
-      <div className="alfredo-card relative overflow-hidden p-5 md:p-6">
-        <div className="absolute right-0 top-0 h-64 w-64 translate-x-1/3 -translate-y-1/3 rounded-full bg-brass-500/10 blur-[80px]" />
-        
-        <div className="relative z-10">
-          <SectionHeading
-            eyebrow="ALFREDO READS"
-            title="Biblioteca"
-            subtitle="Livros e leitura interativa com efeitos sonoros"
-          />
+      <div className="alfredo-card relative overflow-hidden p-4 md:p-5">
+        <div className="relative z-10 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div className="relative w-full max-w-md">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[color:var(--text-tertiary)]" />
+            <input
+              type="text"
+              placeholder="Buscar livros..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="alfredo-input w-full pl-10"
+            />
+          </div>
           
-          <div className="mt-6 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-            <div className="relative w-full max-w-md">
-              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[color:var(--text-tertiary)]" />
-              <input
-                type="text"
-                placeholder="Buscar livros..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="alfredo-input w-full pl-10"
-              />
-            </div>
-            
-            <div className="relative">
-              <input
-                type="file"
-                ref={fileInputRef}
-                onChange={handleUpload}
-                accept=".epub,.pdf"
-                className="hidden"
-                id="book-upload"
-              />
-              <label
-                htmlFor="book-upload"
-                className={cn(
-                  'flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-brass-500/30 bg-brass-500/5 px-6 py-3 transition-all hover:bg-brass-500/10',
-                  isUploading ? 'pointer-events-none opacity-50' : ''
-                )}
-              >
-                {isUploading ? (
-                  <Loader2 className="h-5 w-5 animate-spin text-brass-400" />
-                ) : (
-                  <Upload className="h-5 w-5 text-brass-400" />
-                )}
-                <span className="text-[13px] font-medium text-brass-300">
-                  {isUploading ? 'Enviando...' : 'Fazer upload de EPUB/PDF'}
-                </span>
-              </label>
-            </div>
+          <div className="relative">
+            <input
+              type="file"
+              ref={fileInputRef}
+              onChange={handleUpload}
+              accept=".epub,.pdf"
+              className="hidden"
+              id="book-upload"
+            />
+            <label
+              htmlFor="book-upload"
+              className={cn(
+                'flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-brass-500/30 bg-brass-500/5 px-6 py-3 transition-all hover:bg-brass-500/10',
+                isUploading ? 'pointer-events-none opacity-50' : ''
+              )}
+            >
+              {isUploading ? (
+                <Loader2 className="h-5 w-5 animate-spin text-brass-400" />
+              ) : (
+                <Upload className="h-5 w-5 text-brass-400" />
+              )}
+              <span className="text-[13px] font-medium text-brass-300">
+                {isUploading ? 'Enviando...' : 'Fazer upload de EPUB/PDF'}
+              </span>
+            </label>
           </div>
         </div>
       </div>
@@ -328,7 +324,7 @@ export function LibraryTab() {
         ) : selectedBook ? (
           <div className="flex flex-col gap-6 md:flex-row">
             {/* Sidebar with controls */}
-            <div className="flex w-full flex-col gap-5 md:w-64 shrink-0 border-r border-white/5 md:pr-5">
+            <div className="flex w-full flex-col gap-5 md:w-64 shrink-0 border-b border-white/5 pb-5 md:border-b-0 md:border-r md:pb-0 md:pr-5">
               <div className="flex flex-col gap-1 text-[13px] text-[color:var(--text-secondary)]">
                 <p><strong>Autor:</strong> {selectedBook.author || 'Desconhecido'}</p>
                 <p><strong>Adicionado:</strong> {new Date(selectedBook.added_at).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}</p>
@@ -366,12 +362,12 @@ export function LibraryTab() {
                 </select>
               </div>
 
-              <div className="mt-2 grid grid-cols-3 gap-2 border-b border-[color:var(--border-color)] pb-6">
+              <div className="mt-2 grid grid-cols-3 gap-2 border-b border-white/10 pb-6">
                 <button onClick={() => handlePlay()} disabled={isProcessingAudio} className={cn("alfredo-pill flex-col justify-center py-3", isProcessingAudio ? "border-amber-500/30 bg-amber-500/10 text-amber-400" : "border-brass-500/25 bg-brass-500/10 text-brass-300 hover:bg-brass-500/20")}>
                   {isProcessingAudio ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
                   <span className="mt-1 text-[10px] font-bold uppercase tracking-wider">{isProcessingAudio ? 'Preparando...' : 'Tocar'}</span>
                 </button>
-                <button onClick={() => handlePause()} className="alfredo-pill flex-col justify-center py-3 hover:bg-[color:var(--surface-hover)]">
+                <button onClick={() => handlePause()} className="alfredo-pill flex-col justify-center py-3 border-white/10 hover:bg-white/[0.04]">
                   <Pause className="h-4 w-4" />
                   <span className="mt-1 text-[10px] font-bold uppercase tracking-wider">Pausar</span>
                 </button>
@@ -385,7 +381,7 @@ export function LibraryTab() {
               <div className="h-px w-full bg-white/5" />
 
               <button
-                onClick={() => handleDelete(selectedBook.id)}
+                onClick={() => setBookToDelete(selectedBook)}
                 disabled={isDeleting === selectedBook.id}
                 className="alfredo-pill border-rose-500/20 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 justify-center"
               >
@@ -445,7 +441,7 @@ export function LibraryTab() {
                         <button
                           onClick={() => handlePlay(chapter.index)}
                           disabled={isProcessingAudio}
-                          className={cn("rounded-full p-1.5 transition-opacity", isProcessingAudio ? "bg-amber-500/10 text-amber-400 opacity-100" : "bg-brass-500/10 text-brass-300 opacity-0 hover:bg-brass-500/20 group-hover:opacity-100")}
+                          className={cn("rounded-full p-2 transition-opacity", isProcessingAudio ? "bg-amber-500/10 text-amber-400 opacity-100" : "bg-brass-500/10 text-brass-300 md:opacity-0 hover:bg-brass-500/20 md:group-hover:opacity-100")}
                           title={isProcessingAudio ? "Preparando áudio..." : "Tocar este capítulo"}
                         >
                           {isProcessingAudio && currentChapterIndex === chapter.index ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
@@ -465,6 +461,15 @@ export function LibraryTab() {
           </div>
         ) : null}
       </Modal>
+
+      <ConfirmModal
+        open={!!bookToDelete}
+        onClose={() => setBookToDelete(null)}
+        onConfirm={() => bookToDelete && handleDelete(bookToDelete.id)}
+        title="Excluir livro?"
+        description={`Tem certeza que deseja excluir "${bookToDelete?.title || 'este livro'}" da biblioteca?`}
+        confirmLabel="Excluir"
+      />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Lightbulb, Tv, Fan, Power, ArrowUp, ArrowDown, RadioTower, Loader2, Sun, Palette, Pipette } from 'lucide-react';
 import { EmptyState, StatusPulse } from '../ui/DashboardPrimitives';
+import { useToast } from '../Toast';
 import { cn } from '../../lib/utils';
 
 interface Device {
@@ -62,6 +63,7 @@ function rgbToHex(rgb?: [number, number, number] | null): string {
 }
 
 export function DevicesTab() {
+  const { toast } = useToast();
   const [rooms, setRooms] = useState<Room[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -133,6 +135,8 @@ export function DevicesTab() {
         });
       }
       await fetchRooms();
+    } catch {
+      toast('error', 'Falha ao acionar dispositivo');
     } finally {
       setActionInProgress(null);
     }
@@ -149,6 +153,8 @@ export function DevicesTab() {
         body: JSON.stringify({ command: finalCmd }),
       });
       await fetchRooms();
+    } catch {
+      toast('error', 'Falha ao ajustar velocidade do ventilador');
     } finally {
       setActionInProgress(null);
     }
@@ -166,6 +172,8 @@ export function DevicesTab() {
         body: JSON.stringify({ command: finalCmd }),
       });
       await fetchRooms();
+    } catch {
+      toast('error', 'Falha ao alterar modo do ventilador');
     } finally {
       setActionInProgress(null);
     }
@@ -191,6 +199,8 @@ export function DevicesTab() {
         }),
       });
       await fetchRooms();
+    } catch {
+      toast('error', 'Falha ao alterar cor da luz');
     } finally {
       setActionInProgress(null);
     }
@@ -215,6 +225,8 @@ export function DevicesTab() {
         }),
       });
       await fetchRooms();
+    } catch {
+      toast('error', 'Falha ao alterar temperatura da luz');
     } finally {
       setActionInProgress(null);
     }
@@ -235,6 +247,8 @@ export function DevicesTab() {
         }),
       });
       await fetchRooms();
+    } catch {
+      toast('error', 'Falha ao ajustar brilho da luz');
     } finally {
       setActionInProgress(null);
     }
@@ -454,7 +468,7 @@ export function DevicesTab() {
                               />
                             </label>
                           </div>
-                          <div className="grid grid-cols-6 gap-1.5">
+                          <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5">
                             {RGB_PRESETS.map((c) => (
                               <button
                                 key={c.name}

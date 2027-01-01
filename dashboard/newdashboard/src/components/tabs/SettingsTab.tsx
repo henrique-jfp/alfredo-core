@@ -202,8 +202,10 @@ export function SettingsTab() {
       setNewLocName('');
       setNewLocLat('');
       setNewLocLng('');
+      toast('success', 'Endereço adicionado');
     } catch (e) {
       console.error('Erro ao criar endereço:', e);
+      toast('error', 'Erro ao criar endereço');
     }
   };
 
@@ -211,19 +213,18 @@ export function SettingsTab() {
     try {
       await api.deleteLocation(id);
       setLocations(locations.filter((l) => l.id !== id));
+      toast('success', 'Endereço removido');
     } catch (e) {
       console.error('Erro ao excluir endereço:', e);
+      toast('error', 'Erro ao excluir endereço');
     }
   };
 
   return (
     <div className="flex flex-col gap-4 md:gap-5 pb-28 md:pb-10">
-      <SectionHeading
-        eyebrow="Sistema"
-        title="Configurações"
-        subtitle="Gerencie palavra de ativação, voz do assistente, APIs externas e endereços salvos."
-        action={<StatusPulse label="Persistência ativa" tone="success" />}
-      />
+      <div className="flex justify-end">
+        <StatusPulse label="Persistência ativa" tone="success" />
+      </div>
 
       <div className="grid gap-5 xl:grid-cols-[1.05fr_0.95fr]">
         <div className="flex min-h-0 flex-col gap-5">
@@ -385,7 +386,7 @@ export function SettingsTab() {
             <SectionHeading
               eyebrow="Localização"
               title="Meus endereços"
-              subtitle="As localizações agora ocupam um card com ritmo próprio."
+              subtitle="Endereços salvos para consultas de trânsito e clima."
             />
 
             <div className="mt-5 flex flex-col gap-3">

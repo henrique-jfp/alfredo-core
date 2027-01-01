@@ -2,9 +2,11 @@ import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { Play, Pause, SkipForward, SkipBack, Music } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { api } from '../lib/api';
+import { useToast } from './Toast';
 import type { SpotifyState } from '../types';
 
 export function SpotifyCard() {
+  const { toast } = useToast();
   const [state, setState] = useState<SpotifyState | null>(null);
   const [localProgress, setLocalProgress] = useState(0);
   const eventSourceRef = useRef<EventSource | null>(null);
@@ -79,6 +81,7 @@ export function SpotifyCard() {
       if (previousStateRef.current) {
         setState(previousStateRef.current);
       }
+      toast('error', 'Falha no controle do Spotify');
     }
   }, [state]);
 

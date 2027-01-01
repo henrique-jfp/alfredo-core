@@ -110,3 +110,57 @@ export function Modal({ open, onClose, title, children, className, maxWidth = 'm
     </div>
   );
 }
+
+interface ConfirmModalProps {
+  open: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+  title: string;
+  description: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  tone?: 'danger' | 'brass';
+}
+
+export function ConfirmModal({
+  open,
+  onClose,
+  onConfirm,
+  title,
+  description,
+  confirmLabel = 'Confirmar',
+  cancelLabel = 'Cancelar',
+  tone = 'danger',
+}: ConfirmModalProps) {
+  return (
+    <Modal open={open} onClose={onClose} title={title} maxWidth="max-w-sm">
+      <div className="space-y-4">
+        <p className="text-sm leading-relaxed text-[color:var(--text-secondary)]">{description}</p>
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-xl border border-white/10 px-4 py-2 text-xs font-medium text-[color:var(--text-secondary)] hover:bg-white/5 transition-colors"
+          >
+            {cancelLabel}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onConfirm();
+              onClose();
+            }}
+            className={cn(
+              'rounded-xl px-4 py-2 text-xs font-semibold transition-colors',
+              tone === 'danger'
+                ? 'bg-rose-600 text-white hover:bg-rose-500'
+                : 'bg-brass-500 text-zinc-950 hover:bg-brass-400'
+            )}
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
