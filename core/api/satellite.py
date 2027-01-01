@@ -144,32 +144,41 @@ async def websocket_satellite_endpoint(websocket: WebSocket, device_id: str, tar
                 total_bytes = 0
                 import time
                 t_start_tts = time.time()
-                # Buffer para coletar chunks TTS e mixar com ambiente
-                tts_buffer = []
-                async for tts_chunk in process_audio_pipeline(phrase_bytes, device_id, room_id, db, is_webm=False, vosk_text=vosk_text):
-                    if tts_chunk:
-                        total_bytes += len(tts_chunk)
-                        tts_buffer.append(tts_chunk)
-                
-                # Mixa com som ambiente (se ativo) antes de enviar
+
+                # Verifica uma vez se há som ambiente ativo; se não houver (caso padrão),
+                # envia cada chunk IMEDIATAMENTE para streaming real (filler + resposta).
+                mix_ambience = False
+                ambience = None
                 try:
                     from core.voice.ambience import get_ambience_manager
                     ambience = get_ambience_manager()
-                    if ambience.is_active:
+                    mix_ambience = bool(ambience and ambience.is_active)
+                except Exception:
+                    mix_ambience = False
+
+                if mix_ambience:
+                    tts_buffer = []
+                    async for tts_chunk in process_audio_pipeline(phrase_bytes, device_id, room_id, db, is_webm=False, vosk_text=vosk_text):
+                        if tts_chunk:
+                            total_bytes += len(tts_chunk)
+                            tts_buffer.append(tts_chunk)
+                    try:
                         mixed = await ambience.mix_mp3_batch(tts_buffer)
                         if mixed:
                             tts_buffer = mixed
-                except Exception as e:
-                    satellite_logger.warning("Erro ao mixar ambiente: %s", e)
-                
-                # Envia os chunks (originais ou mixados)
-                for chunk in tts_buffer:
-                    await websocket.send_bytes(chunk)
-                
-                # O satélite pode abortar o áudio prematuramente se receber tts_end antes de terminar de tocar.
-                # Como o pipeline é muito rápido (especialmente para respostas diretas), o áudio é baixado
-                # muito antes de terminar de tocar. Calculamos a duração (48kbps = 6000 bytes/s) e esperamos.
-                expected_duration = total_bytes / 6000.0
+                    except Exception as e:
+                        satellite_logger.warning("Erro ao mixar ambiente: %s", e)
+                    for chunk in tts_buffer:
+                        await websocket.send_bytes(chunk)
+                else:
+                    async for tts_chunk in process_audio_pipeline(phrase_bytes, device_id, room_id, db, is_webm=False, vosk_text=vosk_text):
+                        if tts_chunk:
+                            total_bytes += len(tts_chunk)
+                            await websocket.send_bytes(tts_chunk)
+
+                # Edge-TTS gera ~24-32kbps (~3500-4000 bytes/s). Usar 4000 B/s evita
+                # enviar tts_end cedo demais e cortar o final da frase no satélite.
+                expected_duration = total_bytes / 4000.0
                 elapsed = time.time() - t_start_tts
                 
                 # Se não gerou áudio (ignorou), não precisa de delay

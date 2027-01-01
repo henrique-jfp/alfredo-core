@@ -1716,9 +1716,9 @@ def _stop_playback(force: bool = False) -> None:
     except Exception:
         pass
 
-    # O servidor já aguarda a duração completa do TTS antes de enviar tts_end,
-    # então 3s é suficiente para drenar o buffer final sem travar o satélite.
-    timeout = 1.5 if force else 3.0
+    # Permite que o ffplay (-autoexit) termine naturalmente mesmo se o tts_end chegar
+    # um pouco antes do fim do áudio (evita cortar o final da frase no meio).
+    timeout = 1.5 if force else 20.0
     try:
         s.player_process.wait(timeout=timeout)
     except subprocess.TimeoutExpired:

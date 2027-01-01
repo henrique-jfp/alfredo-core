@@ -1666,19 +1666,28 @@ class AgentRouter:
             if memory_facts:
                 long_term_memory = "\nFatos permanentes conhecidos sobre o usuário:\n" + "\n".join([f"- {m.fact}" for m in memory_facts])
 
-            # Fetch active session state
+            # Fetch active session state (ignora leitura pausada ou sessões expiradas > 15 min)
             session = db.query(models.SessionState).filter(models.SessionState.room_id == room_id).first()
             if session:
-                try:
-                    state_dict = json.loads(session.state_data) if session.state_data else {}
-                except (json.JSONDecodeError, TypeError):
-                    state_dict = {}
-                skill = session.skill_name
-                params_str = "; ".join(f"{k}: {v}" for k, v in state_dict.items() if k != "end")
-                session_context = (
-                    f"\nContexto de sessão ativa: você estava em [{skill}] com os parâmetros ({params_str}). "
-                    f"Continue naturalmente de onde parou. Se o usuário quiser encerrar, finalize a sessão."
+                is_paused_book = (
+                    session.skill_name == "manage_book_reading"
+                    and '"paused"' in (session.state_data or "")
                 )
+                updated = session.updated_at
+                if updated and updated.tzinfo is None:
+                    updated = updated.replace(tzinfo=timezone.utc)
+                is_expired = bool(updated and (datetime.now(timezone.utc) - updated) > timedelta(minutes=15))
+                if not is_paused_book and not is_expired:
+                    try:
+                        state_dict = json.loads(session.state_data) if session.state_data else {}
+                    except (json.JSONDecodeError, TypeError):
+                        state_dict = {}
+                    skill = session.skill_name
+                    params_str = "; ".join(f"{k}: {v}" for k, v in state_dict.items() if k != "end")
+                    session_context = (
+                        f"\nContexto de sessão ativa: você estava em [{skill}] com os parâmetros ({params_str}). "
+                        f"Continue naturalmente de onde parou. Se o usuário quiser encerrar, finalize a sessão."
+                    )
 
         # ── System Prompt compacto (streaming) ──────────────────────────────────
         system_prompt = (

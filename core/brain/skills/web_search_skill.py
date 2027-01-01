@@ -42,7 +42,7 @@ class WebSearchSkill(Skill):
                 warnings.filterwarnings("ignore", message=".*renamed to.*")
                 from duckduckgo_search import DDGS
             with DDGS() as ddgs:
-                results = list(ddgs.text(query, max_results=max_results))
+                results = list(ddgs.text(query, region="br-pt", max_results=max_results))
             if not results:
                 return None
 
@@ -117,8 +117,124 @@ class WebSearchSkill(Skill):
 
         return " | ".join(snippets) if snippets else None
 
+    @staticmethod
+    def _extract_team_slug(query: str) -> Optional[Tuple[str, str]]:
+        """Detecta perguntas sobre próximo jogo / agenda de futebol e retorna (nome_time, slug)."""
+        import unicodedata
+        q_norm = unicodedata.normalize("NFKD", query.lower().strip())
+        q_norm = "".join(c for c in q_norm if not unicodedata.combining(c))
+
+        if not any(kw in q_norm for kw in ("jogo", "joga", "partida", "confronto", "assistir", "calendario")):
+            return None
+
+        aliases = {
+            "fluminense": ("Fluminense", "fluminense"),
+            "flu": ("Fluminense", "fluminense"),
+            "flamengo": ("Flamengo", "flamengo"),
+            "mengao": ("Flamengo", "flamengo"),
+            "vasco": ("Vasco", "vasco"),
+            "botafogo": ("Botafogo", "botafogo"),
+            "palmeiras": ("Palmeiras", "palmeiras"),
+            "corinthians": ("Corinthians", "corinthians"),
+            "sao paulo": ("São Paulo", "sao-paulo"),
+            "santos": ("Santos", "santos"),
+            "atletico mineiro": ("Atlético-MG", "atletico-mg"),
+            "atletico-mg": ("Atlético-MG", "atletico-mg"),
+            "atletico mg": ("Atlético-MG", "atletico-mg"),
+            "galo": ("Atlético-MG", "atletico-mg"),
+            "cruzeiro": ("Cruzeiro", "cruzeiro"),
+            "gremio": ("Grêmio", "gremio"),
+            "internacional": ("Internacional", "internacional"),
+            "bahia": ("Bahia", "bahia"),
+            "fortaleza": ("Fortaleza", "fortaleza"),
+            "athletico": ("Athletico-PR", "athletico-pr"),
+            "bragantino": ("Bragantino", "bragantino"),
+            "vitoria": ("Vitória", "vitoria"),
+            "juventude": ("Juventude", "juventude"),
+            "ceara": ("Ceará", "ceara"),
+            "sport": ("Sport", "sport"),
+            "real madrid": ("Real Madrid", "real-madrid"),
+            "barcelona": ("Barcelona", "barcelona"),
+            "liverpool": ("Liverpool", "liverpool"),
+            "manchester city": ("Manchester City", "manchester-city"),
+            "arsenal": ("Arsenal", "arsenal"),
+            "psg": ("PSG", "psg"),
+        }
+        for key, val in aliases.items():
+            if re.search(rf"\b{re.escape(key)}\b", q_norm):
+                return val
+
+        # Fallback genérico: tenta extrair "<time>" após "jogo do/da/de <time>" ou "quando o/a <time> joga"
+        m = re.search(r"(?:jogo|partida)\s+(?:d[oa]\s+)?([a-z0-9\s-]{3,25}?)(?:\s+(?:hoje|amanha|onde|que|quando|horario|estadio|canal)|\?|$)", q_norm)
+        if not m:
+            m = re.search(r"quando\s+(?:o|a)?\s*([a-z0-9\s-]{3,25}?)\s+joga", q_norm)
+        if m:
+            team_raw = m.group(1).strip()
+            slug = re.sub(r"\s+", "-", team_raw)
+            return team_raw.title(), slug
+        return None
+
+    def _search_football_schedule(self, query: str) -> Optional[str]:
+        """Busca próximos jogos no Placar de Futebol + transmissão/estádio no Google News RSS."""
+        import urllib.request, urllib.parse, xml.etree.ElementTree as ET
+        team_info = self._extract_team_slug(query)
+        if not team_info:
+            return None
+        team_name, slug = team_info
+        url = f"https://www.placardefutebol.com.br/time/{slug}/proximos-jogos"
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=4) as resp:
+                html = resp.read().decode("utf-8", errors="replace")
+            text = re.sub(r"<[^>]+>", " ", html)
+            text = re.sub(r"\s+", " ", text).strip()
+            marker = f"próximos jogos do"
+            idx = text.lower().find(marker)
+            if idx == -1:
+                idx = text.lower().find(team_name.lower())
+            if idx == -1:
+                return None
+            snippet = text[idx:idx + 750]
+            end_idx = snippet.lower().find("saiba mais:")
+            if end_idx != -1:
+                snippet = snippet[:end_idx].strip()
+
+            # Tenta complementar com transmissão/estádio via Google News RSS (timeout curto)
+            news_snippets = []
+            try:
+                news_url = (
+                    "https://news.google.com/rss/search?q="
+                    + urllib.parse.quote(f"próximo jogo {team_name} onde assistir estádio")
+                    + "&hl=pt-BR&gl=BR&ceid=BR:pt-419"
+                )
+                req_n = urllib.request.Request(news_url, headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req_n, timeout=2.5) as rn:
+                    root = ET.fromstring(rn.read())
+                for it in root.findall(".//item")[:3]:
+                    t = it.findtext("title")
+                    if t:
+                        news_snippets.append(t)
+            except Exception:
+                pass
+
+            out = (
+                f"[Agenda oficial de próximos jogos de {team_name} — Placar de Futebol]: {snippet}. "
+                "INSTRUÇÃO: Responda informando o próximo jogo com data, horário, campeonato, adversário, "
+                "estádio e emissora/onde assistir. Se o estádio ou a emissora não constarem ou ainda não "
+                "tiverem sido divulgados, diga explicitamente que ainda não foram divulgados."
+            )
+            if news_snippets:
+                out += " | [Notícias recentes]: " + " ; ".join(news_snippets)
+            return out
+        except Exception as e:
+            logger.debug("Falha ao buscar agenda de futebol (%s): %s", slug, e)
+            return None
+
     def _search(self, query: str, max_results: int = 5) -> Optional[str]:
-        """Tenta duckduckgo_search primeiro, depois fallback HTTP."""
+        """Tenta agenda de futebol (se aplicável), depois duckduckgo_search, depois fallback HTTP."""
+        football = self._search_football_schedule(query)
+        if football:
+            return football
         result = self._search_duckduckgo(query, max_results)
         if result:
             return result
