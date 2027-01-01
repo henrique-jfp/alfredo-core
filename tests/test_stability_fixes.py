@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 from core.api import library
 from core.brain.skills.fallback_skill import FallbackSkill
 from core.services import google_calendar
-from core.voice.stt.engine import WhisperGroqSTT
+from core.voice.stt.engine import GroqSTT
 
 
 class TestUrgentFixes(unittest.TestCase):
@@ -31,7 +31,7 @@ class TestUrgentFixes(unittest.TestCase):
         self.assertNotIn("gemini-1.5-flash", called_url)
 
     def test_stt_fallback_skips_15_flash_and_uses_live_model(self):
-        stt = WhisperGroqSTT()
+        stt = GroqSTT()
         fake_client = MagicMock()
         fake_client.audio.transcriptions.create.side_effect = RuntimeError("Connection error")
         stt._get_client = lambda: fake_client
