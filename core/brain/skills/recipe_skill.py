@@ -81,9 +81,11 @@ def _generate_structured_recipe(
             logger.debug("Busca web opcional de receita falhou: %s", e)
 
     style_note = (
-        "Mantenha cada passo bem enxuto e direto (1 frase curta por etapa, ideal para leitura rápida no celular)."
+        "Adapte o número de etapas à complexidade real do prato: receitas simples podem ter 3 a 4 passos diretos; "
+        "receitas elaboradas devem ter 6 a 10 etapas bem organizadas, sempre incluindo tempos, temperaturas e o ponto "
+        "visual/textura ideal (sem ser prolixo, mas sem pular detalhes importantes)."
         if concise
-        else "Separe o preparo em 4 a 7 etapas lógicas e claras, sem misturar ações muito distantes no mesmo passo."
+        else "Adapte entre 4 e 10 etapas lógicas conforme a complexidade do prato, incluindo tempos, temperaturas e ponto visual."
     )
 
     prompt = (
@@ -154,9 +156,24 @@ def _format_whatsapp_steps(recipe: Dict[str, Any]) -> str:
 
 def _format_spoken_all_steps(recipe: Dict[str, Any]) -> str:
     steps = recipe["steps"]
-    parts = [f"Modo de preparo de {recipe['title']}."]
+    total = len(steps)
+    ordinals = [
+        "Primeiro", "Segundo", "Terceiro", "Quarto", "Quinto",
+        "Sexto", "Sétimo", "Oitavo", "Nono", "Décimo",
+    ]
+    parts = [
+        f"Vamos preparar {recipe['title']}.",
+        f"Os ingredientes já estão aí no texto. Separei o preparo em {total} passos didáticos.",
+    ]
     for idx, step_text in enumerate(steps, start=1):
-        parts.append(f"Passo {idx}: {step_text}")
+        if idx == total and total > 1:
+            label = "Por último, passo final"
+        elif idx <= len(ordinals):
+            label = f"{ordinals[idx - 1]} passo"
+        else:
+            label = f"Passo {idx}"
+        parts.append(f"{label}: {step_text}")
+    parts.append("Se tiver alguma dúvida durante o preparo, é só me chamar aqui.")
     return " ".join(parts)
 
 

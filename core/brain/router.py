@@ -1229,7 +1229,6 @@ class AgentRouter:
             memory_facts = db.query(models.MemoryFact).filter(models.MemoryFact.room_id == room_id).all()
             if memory_facts:
                 try:
-                    import json
                     from core.services.embedding_service import get_embedding, cosine_similarity
                     # Obtém vetor da fala do usuário
                     user_vec = get_embedding(text)

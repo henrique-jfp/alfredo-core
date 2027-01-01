@@ -63,8 +63,8 @@ class TestRecipeSkill(unittest.TestCase):
         self.assertEqual(len(ctx["extra_wa_messages"]), 2)
         self.assertIn("Ingredientes:", ctx["extra_wa_messages"][0])
         self.assertIn("Modo de preparo (3 passos):", ctx["extra_wa_messages"][1])
-        self.assertIn("Passo 1:", res["direct_response"])
-        self.assertIn("Passo 3:", res["direct_response"])
+        self.assertIn("Primeiro passo:", res["direct_response"])
+        self.assertIn("Por último, passo final:", res["direct_response"])
 
     def test_recipe_nav_parser(self):
         self.assertEqual(_parse_recipe_nav("alexa proximo passo"), [{"action": "next_step", "query": ""}])
