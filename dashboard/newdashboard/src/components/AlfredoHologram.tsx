@@ -76,9 +76,26 @@ const STATE_META: Record<
 
 const SIZE_CLASSES = {
   sm: 'h-32 w-24',
-  md: 'h-[176px] w-full md:h-44 md:w-36',
+  md: 'h-[204px] w-full md:h-44 md:w-36',
   lg: 'h-56 w-44',
 };
+
+export function AlfredoStateBadge({ state, className }: { state: AlfredoState; className?: string }) {
+  const meta = STATE_META[state];
+  const Icon = meta.icon;
+  return (
+    <div
+      className={cn(
+        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] transition-colors duration-300 w-fit',
+        meta.badgeCls,
+        className
+      )}
+    >
+      <Icon className="h-3 w-3 shrink-0" />
+      <span>{meta.label}</span>
+    </div>
+  );
+}
 
 export const AlfredoHologram = React.memo(function AlfredoHologram({
   state,
@@ -122,16 +139,12 @@ export const AlfredoHologram = React.memo(function AlfredoHologram({
       )}
     >
       {showBadge && (
-        <div
-          className={cn(
-            'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] transition-colors duration-300',
-            isResponsiveBust ? 'order-2 md:order-1 md:mb-1.5' : isBustOnly ? 'order-2' : 'mb-1.5',
-            meta.badgeCls
-          )}
-        >
-          <Icon className="h-3 w-3 shrink-0" />
-          <span>{meta.label}</span>
-        </div>
+        <AlfredoStateBadge
+          state={state}
+          className={
+            isResponsiveBust ? 'order-2 md:order-1 md:mb-1.5' : isBustOnly ? 'order-2' : 'mb-1.5'
+          }
+        />
       )}
 
       <div

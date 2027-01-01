@@ -25,7 +25,7 @@ import { Modal } from '../ui/Modal';
 import { useToast } from '../Toast';
 import { WeatherIconByCode } from '../WeatherDisplay';
 import { useIsVisible } from '../../hooks/useIsVisible';
-import { AlfredoHologram } from '../AlfredoHologram';
+import { AlfredoHologram, AlfredoStateBadge } from '../AlfredoHologram';
 import { useAlfredoState, emitAlfredoState } from '../../hooks/useAlfredoState';
 
 type WidgetKey = 'compras' | 'tarefas' | 'lembretes';
@@ -385,9 +385,9 @@ export function OverviewTab() {
     <div ref={ref} className="space-y-4 md:space-y-5 pb-32 md:pb-10">
       {/* 1. UNIFIED HERO HEADER */}
       <section className="alfredo-card p-4 md:p-6">
-        {/* Mobile (< md): Grid 52% / 48% com Clima+Relógio na esquerda e Holograma sem moldura na direita */}
+        {/* Mobile (< md): Grid 52% / 48% com Clima + Relógio + Estado na esquerda e Holograma full-height na direita */}
         <div className="grid grid-cols-[minmax(0,52fr)_minmax(0,48fr)] items-stretch gap-2 md:hidden">
-          <div className="flex flex-col justify-between gap-4 min-w-0">
+          <div className="flex flex-col justify-between gap-3 min-w-0">
             {weather ? (
               <div className="flex items-center gap-2.5 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-3 py-2 w-fit max-w-full">
                 <WeatherIconByCode code={weatherCode} size="sm" />
@@ -412,11 +412,14 @@ export function OverviewTab() {
               <div className="h-[54px] w-[144px] rounded-2xl border border-white/[0.05] bg-white/[0.02] animate-pulse" />
             )}
 
-            <LiveClock />
+            <div className="flex flex-col gap-2">
+              <LiveClock />
+              <AlfredoStateBadge state={alfredoState} />
+            </div>
           </div>
 
-          <div className="flex items-end justify-center min-w-0">
-            <AlfredoHologram state={alfredoState} audioLevel={audioLevel} size="md" variant="full" className="w-full" />
+          <div className="flex items-center justify-center min-w-0">
+            <AlfredoHologram state={alfredoState} audioLevel={audioLevel} size="md" variant="full" showBadge={false} className="w-full" />
           </div>
         </div>
 
